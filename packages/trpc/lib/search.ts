@@ -47,16 +47,47 @@ const MAX_VISITED_LISTS = 30;
 
 // Canvas membership is behind its own API key scope, so searching by it
 // needs that scope too. Fails the whole query rather than dropping the term.
+const CANVASES_READ_SCOPE = getApiKeyScope("canvases", "read");
+const MISSING_CANVASES_SCOPE_MESSAGE = `API key is missing required scope: ${CANVASES_READ_SCOPE}`;
+
 function ensureCanReadCanvases(ctx: AuthedContext) {
-  const scope = getApiKeyScope("canvases", "read");
   if (
     ctx.auth?.type === "apiKey" &&
-    !apiKeyScopesGrantScope(ctx.auth.scopes, scope)
+    !apiKeyScopesGrantScope(ctx.auth.scopes, CANVASES_READ_SCOPE)
   ) {
     throw new TRPCError({
       code: "FORBIDDEN",
-      message: `API key is missing required scope: ${scope}`,
+      message: MISSING_CANVASES_SCOPE_MESSAGE,
     });
+  }
+}
+
+export function isMissingCanvasesScopeError(error: unknown) {
+  return (
+    error instanceof TRPCError &&
+    error.code === "FORBIDDEN" &&
+    error.message === MISSING_CANVASES_SCOPE_MESSAGE
+  );
+}
+
+function usesCanvases(matcher: Matcher): boolean {
+  switch (matcher.type) {
+    case "canvasName":
+    case "onCanvas":
+      return true;
+    case "and":
+    case "or":
+      return matcher.matchers.some(usesCanvases);
+    default:
+      return false;
+  }
+}
+
+// For saving a smart list: checks the query's own terms without running it.
+export function ensureCanSaveSmartQuery(ctx: AuthedContext, query: string) {
+  const { matcher } = parseSearchQuery(query);
+  if (matcher && usesCanvases(matcher)) {
+    ensureCanReadCanvases(ctx);
   }
 }
 

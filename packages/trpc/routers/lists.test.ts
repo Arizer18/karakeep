@@ -11,6 +11,8 @@ import {
   bookmarkLists,
   bookmarkTags,
   tagsOnBookmarks,
+  visualCanvases,
+  visualCanvasItems,
 } from "@karakeep/db/schema";
 import { isArchiveOnlyQuery } from "@karakeep/shared/searchQueryParser";
 import type { ZApiKeyScope } from "@karakeep/shared/types/apiKeys";
@@ -1995,5 +1997,125 @@ describe("API key scopes", () => {
     await key.addToList({ listId: created.id, bookmarkId });
     await key.removeFromList({ listId: created.id, bookmarkId });
     await key.delete({ listId: created.id });
+  });
+});
+
+describe("canvas smart lists and API key scopes", () => {
+  const FORBIDDEN = {
+    code: "FORBIDDEN",
+    message: "API key is missing required scope: canvases:read",
+  };
+
+  async function setup({ db, apiCallers }: CustomTestContext) {
+    const owner = apiCallers[0];
+    const { id: userId } = await owner.users.whoami();
+    const bookmarkId = await createTestBookmark(owner);
+    await db
+      .insert(visualCanvases)
+      .values({ id: "canvas-1", userId, name: "Mood" });
+    await db.insert(visualCanvasItems).values({
+      canvasId: "canvas-1",
+      kind: "bookmark",
+      bookmarkId,
+    });
+    const keyCaller = async (scopes: ZApiKeyScope[]) => {
+      const { key } = await owner.apiKeys.create({
+        name: scopes.join(),
+        scopes,
+      });
+      return getApiKeyCallerForPlainKey(db, key);
+    };
+    return { owner, bookmarkId, keyCaller };
+  }
+
+  const smart = (name: string, query: string) => ({
+    name,
+    icon: "🎨",
+    type: "smart" as const,
+    query,
+  });
+
+  test<CustomTestContext>("saving canvas terms needs canvases:read", async (ctx) => {
+    const { owner, keyCaller } = await setup(ctx);
+    const noCanvases = await keyCaller(["bookmarks:read", "lists:readwrite"]);
+
+    for (const query of [
+      "is:oncanvas",
+      "-canvas:x",
+      "is:fav (canvas:a or tag:b)",
+    ]) {
+      await expect(
+        noCanvases.lists.create(smart("x", query)),
+      ).rejects.toMatchObject(FORBIDDEN);
+    }
+
+    const plain = await noCanvases.lists.create(smart("favs", "is:fav"));
+    await expect(
+      noCanvases.lists.edit({ listId: plain.id, query: "-is:oncanvas" }),
+    ).rejects.toMatchObject(FORBIDDEN);
+    // Nothing was saved.
+    expect((await owner.lists.get({ listId: plain.id })).query).toBe("is:fav");
+    // Edits that don't touch canvas terms still work.
+    await noCanvases.lists.edit({ listId: plain.id, query: "-is:fav" });
+    await noCanvases.lists.edit({ listId: plain.id, name: "renamed" });
+
+    for (const api of [
+      await keyCaller(["bookmarks:read", "lists:readwrite", "canvases:read"]),
+      await keyCaller(["fullaccess"]),
+      owner,
+    ]) {
+      const list = await api.lists.create(smart("placed", "is:oncanvas"));
+      await api.lists.edit({ listId: list.id, query: "canvas:mood" });
+    }
+  });
+
+  test<CustomTestContext>("stats leave out canvas smart lists the key can't count", async (ctx) => {
+    const { owner, bookmarkId, keyCaller } = await setup(ctx);
+    const manual = await owner.lists.create({ name: "manual", icon: "📋" });
+    await owner.lists.addToList({ listId: manual.id, bookmarkId });
+    const canvasList = await owner.lists.create(smart("placed", "is:oncanvas"));
+    const nested = await owner.lists.create(smart("nested", "list:placed"));
+    const plain = await owner.lists.create(smart("not favs", "-is:fav"));
+
+    const { stats: full } = await owner.lists.stats();
+    expect(full.get(canvasList.id)).toBe(1);
+    expect(full.get(nested.id)).toBe(1);
+
+    const noCanvases = await keyCaller(["bookmarks:read", "lists:read"]);
+    const { stats } = await noCanvases.lists.stats();
+    expect(stats.has(canvasList.id)).toBe(false);
+    // Smart lists that reach canvas terms through list: are left out too.
+    expect(stats.has(nested.id)).toBe(false);
+    expect(stats.get(manual.id)).toBe(full.get(manual.id));
+    expect(stats.get(plain.id)).toBe(full.get(plain.id));
+    expect(stats.size).toBe(full.size - 2);
+
+    // Opening the list itself is forbidden rather than empty.
+    await expect(
+      noCanvases.bookmarks.getBookmarks({ listId: canvasList.id }),
+    ).rejects.toMatchObject(FORBIDDEN);
+
+    const withCanvases = await keyCaller([
+      "bookmarks:read",
+      "lists:read",
+      "canvases:read",
+    ]);
+    expect((await withCanvases.lists.stats()).stats).toEqual(full);
+  });
+
+  test<CustomTestContext>("stats still fail on other errors", async (ctx) => {
+    const { owner, keyCaller } = await setup(ctx);
+    const { id: userId } = await owner.users.whoami();
+    await ctx.db.insert(bookmarkLists).values({
+      userId,
+      name: "broken",
+      icon: "💥",
+      type: "smart",
+      query: "is:fav (",
+    });
+    const noCanvases = await keyCaller(["bookmarks:read", "lists:read"]);
+    await expect(noCanvases.lists.stats()).rejects.toThrow(
+      "Invalid smart list query",
+    );
   });
 });

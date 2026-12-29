@@ -47,6 +47,7 @@ import {
   BookmarkConditionOptions,
   getBookmarksConditionForList,
   getBookmarksConditionFromMatcher,
+  isMissingCanvasesScopeError,
 } from "../lib/search";
 import { ListInvitation } from "./listInvitations";
 import { zRuleEngineRuleEventSchema } from "@karakeep/shared/types/rules";
@@ -407,6 +408,13 @@ export abstract class List {
               list.id,
               await SmartList.getSizeForQuery(ctx, list.id, list.query, {
                 hideArchived,
+              }).catch((error: unknown) => {
+                // A key that can't read canvases can't count a canvas smart
+                // list either. Leave its count out instead of failing all.
+                if (isMissingCanvasesScopeError(error)) {
+                  return null;
+                }
+                throw error;
               }),
             ] as const,
         ),
@@ -415,7 +423,9 @@ export abstract class List {
 
     const sizes = new Map(lists.map((list) => [list.id, 0]));
     manualSizes.forEach(({ listId, size }) => sizes.set(listId, size));
-    smartSizes.forEach(([listId, size]) => sizes.set(listId, size));
+    smartSizes.forEach(([listId, size]) =>
+      size === null ? sizes.delete(listId) : sizes.set(listId, size),
+    );
     return sizes;
   }
 
