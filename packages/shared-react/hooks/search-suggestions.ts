@@ -61,6 +61,8 @@ export function useSearchSuggestions(query: string): SearchSuggestion[] {
   const { data: canvases } = useQuery(
     api.canvases.list.queryOptions(undefined, {
       enabled: filter?.type === "canvas",
+      // A key without the canvases scope gets a 403: don't retry it.
+      retry: false,
     }),
   );
   const { data: feeds } = useQuery(

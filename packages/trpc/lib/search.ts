@@ -16,6 +16,7 @@ import {
   SQL,
   sql,
 } from "drizzle-orm";
+import { TRPCError } from "@trpc/server";
 
 import { ciContains, ciNotContains, sqlFalse } from "@karakeep/db";
 import {
@@ -33,12 +34,62 @@ import {
   visualCanvasItems,
 } from "@karakeep/db/schema";
 import { parseSearchQuery } from "@karakeep/shared/searchQueryParser";
+import {
+  apiKeyScopesGrantScope,
+  getApiKeyScope,
+} from "@karakeep/shared/types/apiKeys";
 import { Matcher } from "@karakeep/shared/types/search";
 import { toAbsoluteDate } from "@karakeep/shared/utils/relativeDateUtils";
 
 import { AuthedContext } from "..";
 
 const MAX_VISITED_LISTS = 30;
+
+// Canvas membership is behind its own API key scope, so searching by it
+// needs that scope too. Fails the whole query rather than dropping the term.
+const CANVASES_READ_SCOPE = getApiKeyScope("canvases", "read");
+const MISSING_CANVASES_SCOPE_MESSAGE = `API key is missing required scope: ${CANVASES_READ_SCOPE}`;
+
+function ensureCanReadCanvases(ctx: AuthedContext) {
+  if (
+    ctx.auth?.type === "apiKey" &&
+    !apiKeyScopesGrantScope(ctx.auth.scopes, CANVASES_READ_SCOPE)
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: MISSING_CANVASES_SCOPE_MESSAGE,
+    });
+  }
+}
+
+export function isMissingCanvasesScopeError(error: unknown) {
+  return (
+    error instanceof TRPCError &&
+    error.code === "FORBIDDEN" &&
+    error.message === MISSING_CANVASES_SCOPE_MESSAGE
+  );
+}
+
+function usesCanvases(matcher: Matcher): boolean {
+  switch (matcher.type) {
+    case "canvasName":
+    case "onCanvas":
+      return true;
+    case "and":
+    case "or":
+      return matcher.matchers.some(usesCanvases);
+    default:
+      return false;
+  }
+}
+
+// For saving a smart list: checks the query's own terms without running it.
+export function ensureCanSaveSmartQuery(ctx: AuthedContext, query: string) {
+  const { matcher } = parseSearchQuery(query);
+  if (matcher && usesCanvases(matcher)) {
+    ensureCanReadCanvases(ctx);
+  }
+}
 
 // SQLite caps expression depth at 1000 and a flat chain of N ANDs/ORs nests N
 // deep, so combine conditions as a balanced tree (depth log2(N)) instead.
@@ -186,6 +237,7 @@ export async function getBookmarksConditionFromMatcher(
     }
     case "canvasName":
     case "onCanvas": {
+      ensureCanReadCanvases(ctx);
       // Probes the canvas items of each bookmark through the bookmarkId
       // index, then the canvas by primary key to scope it to the caller.
       // Note items have no bookmarkId, so they never match.

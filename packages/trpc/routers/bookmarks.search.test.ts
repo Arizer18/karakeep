@@ -1,10 +1,12 @@
 import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { visualCanvases, visualCanvasItems } from "@karakeep/db/schema";
 import serverConfig from "@karakeep/shared/config";
+import type { ZApiKeyScope } from "@karakeep/shared/types/apiKeys";
 import { BookmarkTypes } from "@karakeep/shared/types/bookmarks";
 
 import type { CustomTestContext } from "../testUtils";
-import { defaultBeforeEach } from "../testUtils";
+import { defaultBeforeEach, getApiCaller } from "../testUtils";
 import { createSemanticSearchRateLimitMiddleware } from "./bookmarks";
 
 const searchMocks = vi.hoisted(() => ({
@@ -577,5 +579,110 @@ describe("bookmark search modes", () => {
       expect.objectContaining({ rankingScoreThreshold: 0.6 }),
     );
     expect(searchMocks.search).not.toHaveBeenCalled();
+  });
+});
+
+describe("canvas search terms and API key scopes", () => {
+  // The first seeded user's bookmark, placed on their canvas "Mood".
+  async function setup({ db, apiCallers }: CustomTestContext) {
+    const { id: userId } = await apiCallers[0].users.whoami();
+    const bookmark = await apiCallers[0].bookmarks.createBookmark({
+      type: BookmarkTypes.TEXT,
+      text: "on a canvas",
+    });
+    await db
+      .insert(visualCanvases)
+      .values({ id: "canvas-1", userId, name: "Mood" });
+    await db.insert(visualCanvasItems).values({
+      canvasId: "canvas-1",
+      kind: "bookmark",
+      bookmarkId: bookmark.id,
+    });
+    searchMocks.search.mockResolvedValue({
+      hits: [{ id: bookmark.id, score: 1 }],
+      totalHits: 1,
+      processingTimeMs: 1,
+    });
+    const keyCaller = (scopes: ZApiKeyScope[]) =>
+      getApiCaller(db, userId, undefined, "user", {
+        type: "apiKey",
+        keyId: "key",
+        scopes,
+      });
+    return { bookmark, keyCaller };
+  }
+
+  const CANVAS_QUERIES = [
+    "is:oncanvas",
+    "-canvas:x",
+    "is:fav (canvas:a or tag:b)",
+  ];
+
+  test<CustomTestContext>("bookmark-only keys can't search by canvas", async (ctx) => {
+    const { keyCaller } = await setup(ctx);
+    const api = keyCaller(["bookmarks:readwrite", "lists:readwrite"]);
+
+    for (const text of CANVAS_QUERIES) {
+      await expect(
+        api.bookmarks.searchBookmarks({ text }),
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: "API key is missing required scope: canvases:read",
+      });
+      await expect(
+        api.lists.previewSmartQuery({ query: text }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    expect(searchMocks.search).not.toHaveBeenCalled();
+  });
+
+  test<CustomTestContext>("bookmark-only keys can't open a saved canvas smart list", async (ctx) => {
+    const { keyCaller } = await setup(ctx);
+    const list = await ctx.apiCallers[0].lists.create({
+      name: "Placed",
+      icon: "🎨",
+      type: "smart",
+      query: "is:oncanvas",
+    });
+    const api = keyCaller(["bookmarks:read", "lists:read"]);
+
+    await expect(
+      api.bookmarks.getBookmarks({ listId: list.id }),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "API key is missing required scope: canvases:read",
+    });
+    // Also through a list: term that points at it.
+    await expect(
+      api.bookmarks.searchBookmarks({ text: "list:Placed" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  test<CustomTestContext>("keys with canvases:read, full access and sessions can", async (ctx) => {
+    const { bookmark, keyCaller } = await setup(ctx);
+    for (const api of [
+      keyCaller(["bookmarks:read", "canvases:read"]),
+      keyCaller(["bookmarks:read", "canvases:readwrite"]),
+      keyCaller(["fullaccess"]),
+      ctx.apiCallers[0],
+    ]) {
+      const result = await api.bookmarks.searchBookmarks({
+        text: "canvas:mood",
+      });
+      expect(result.bookmarks.map((b) => b.id)).toEqual([bookmark.id]);
+    }
+  });
+
+  test<CustomTestContext>("other queries are unaffected for bookmark-only keys", async (ctx) => {
+    const { bookmark, keyCaller } = await setup(ctx);
+    const api = keyCaller(["bookmarks:read"]);
+    for (const text of ["text", "-is:fav", "is:fav or -is:archived"]) {
+      const result = await api.bookmarks.searchBookmarks({ text });
+      expect(result.bookmarks.map((b) => b.id)).toEqual([bookmark.id]);
+    }
+    // Text that only looks like a canvas term stays text.
+    await expect(
+      api.bookmarks.searchBookmarks({ text: "canvases canvas" }),
+    ).resolves.toBeDefined();
   });
 });
