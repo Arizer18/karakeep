@@ -322,6 +322,10 @@ export function createCanvasSaveQueue(
     isDirty,
     hasUnsavedItems,
     isConflict: () => conflict,
+    /** The version the local items are based on. */
+    version: () => version,
+    /** The server id of an item, once it has one. */
+    serverId: (key: string) => serverIds.get(key) ?? key,
     /**
      * Start over for a freshly loaded canvas (or none, after deleting one).
      * Restored local edits (a draft) are pending again: saved normally if

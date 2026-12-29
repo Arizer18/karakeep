@@ -629,7 +629,7 @@ describe("Canvases Routes", () => {
         { ...note(""), kind: "connector" as const, data: { from: {}, to: {} } },
         { ...note(""), kind: "board" as const, data: {} },
         { ...note(""), kind: "nope" },
-        { ...note(""), data: { blob: "x".repeat(200_001) } },
+        { ...note(""), data: { blob: "x".repeat(768_001) } },
         { ...note(""), style: { caption: "x".repeat(2001) } },
         { ...note(""), width: 5 },
       ];
@@ -642,6 +642,11 @@ describe("Canvases Routes", () => {
       expect((await api.canvases.get({ canvasId: c!.id })).canvas.version).toBe(
         0,
       );
+      // Rich text and sketches can be large.
+      await api.canvases.save({
+        canvasId: c!.id,
+        items: [{ ...note(""), data: { blob: "x".repeat(600_000) } }],
+      });
     });
 
     test<CustomTestContext>("other users' items and canvases are out of reach", async ({

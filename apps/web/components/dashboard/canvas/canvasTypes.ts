@@ -27,6 +27,8 @@ export interface CardStyle {
     source?: boolean;
   };
   caption?: string;
+  /** The user set the height by hand; auto-height cards only grow. */
+  fixedHeight?: boolean;
   [key: string]: unknown;
 }
 

@@ -21,7 +21,10 @@ const zCanvasName = z.string().trim().min(1).max(100);
 const MAX_DEPTH = 50;
 const MAX_COPY_CANVASES = 100;
 const MAX_COPY_ITEMS = 10000;
-const MAX_DATA_CHARS = 200_000;
+// Rich text (Lexical JSON) and sketches (up to 1000 strokes) are big.
+const MAX_DATA_CHARS = 768_000;
+// All of a canvas's data together, per save.
+const MAX_SAVE_DATA_CHARS = 16_000_000;
 
 type Kind = (typeof VISUAL_CANVAS_ITEM_KINDS)[number];
 type Json = Record<string, unknown>;
@@ -474,7 +477,17 @@ export const canvasesAppRouter = router({
     .input(
       z.object({
         canvasId: z.string(),
-        items: z.array(itemInput).max(1000),
+        items: z
+          .array(itemInput)
+          .max(1000)
+          .refine(
+            (items) =>
+              items.reduce(
+                (n, i) => n + (i.data ? JSON.stringify(i.data).length : 0),
+                0,
+              ) <= MAX_SAVE_DATA_CHARS,
+            "The canvas is too large",
+          ),
         // The version the client's items are based on. When given, the save is
         // rejected if the canvas changed since; without it the last write wins.
         baseVersion: z.number().int().nonnegative().optional(),
