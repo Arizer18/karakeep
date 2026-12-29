@@ -16,14 +16,29 @@ import {
 import { toast } from "@/components/ui/sonner";
 import { useBookmarkImport } from "@/lib/hooks/useBookmarkImport";
 import { useTranslation } from "@/lib/i18n/client";
+import {
+  ImportArchiveError,
+  isZipFile,
+  readImportArchive,
+} from "@/lib/importArchive";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { AlertCircle, Download, ListFilter, Upload } from "lucide-react";
 
-import type { ImportSource } from "@karakeep/shared/import-export";
-import { parseImportFiles } from "@karakeep/shared/import-export";
+import type {
+  ImportFileInput,
+  ImportSource,
+  ParsedImportFile,
+} from "@karakeep/shared/import-export";
+import {
+  IMPORT_ARCHIVE_ENTRIES,
+  parseImportFiles,
+  summarizeImport,
+} from "@karakeep/shared/import-export";
 
 import { Label } from "../ui/label";
+import type { ImportPreviewData } from "./ImportPreview";
+import { ImportPreview } from "./ImportPreview";
 import { ImportSessionsSection } from "./ImportSessionsSection";
 import {
   SettingsFormFooter,
@@ -47,7 +62,7 @@ const IMPORT_PROVIDERS: {
   {
     source: "instagram-saved",
     name: "Instagram Saved",
-    accept: ".html",
+    accept: ".json,.html",
     multiple: true,
   },
   { source: "instapaper", name: "Instapaper", accept: ".csv" },
@@ -160,12 +175,15 @@ function ImportProviderRow({
   accept,
   multiple,
   isFileInvalid,
+  invalidMessage,
   onFilesSelect,
 }: {
   name: string;
   accept: string;
   multiple?: boolean;
   isFileInvalid: boolean;
+  /** Says what's wrong, in place of the expected format. */
+  invalidMessage?: string;
   onFilesSelect: (files: File[]) => void;
 }) {
   const { t } = useTranslation();
@@ -193,7 +211,10 @@ function ImportProviderRow({
             {t("settings.import.invalid_file", { name })}
           </p>
           <p className="pl-6 text-muted-foreground">
-            {t("settings.import.invalid_file_expected", { format: accept })}{" "}
+            {invalidMessage ??
+              t("settings.import.invalid_file_expected", {
+                format: accept,
+              })}{" "}
             <a
               href={IMPORT_HELP_URL}
               target="_blank"
@@ -224,37 +245,105 @@ function ImportProviderRow({
   );
 }
 
+/** Reads the files an import needs, out of export archives too. */
+async function readImportFiles(
+  files: File[],
+  source: ImportSource,
+): Promise<{
+  inputs: ImportFileInput[];
+  problems: ImportPreviewData["ignoredFiles"];
+}> {
+  const pattern = IMPORT_ARCHIVE_ENTRIES[source];
+  const inputs: ImportFileInput[] = [];
+  const problems: ImportPreviewData["ignoredFiles"] = [];
+  for (const file of files) {
+    if (pattern && isZipFile(file)) {
+      const contents = await readImportArchive(file, pattern);
+      inputs.push(...contents.files);
+      problems.push(...contents.problems);
+    } else {
+      inputs.push({ name: file.name, text: await file.text() });
+    }
+  }
+  return { inputs, problems };
+}
+
 function ImportSection() {
   const { t } = useTranslation();
   const { importProgress, quotaError, runUploadBookmarkFile } =
     useBookmarkImport();
   const [search, setSearch] = useState("");
-  const [invalidSource, setInvalidSource] = useState<ImportSource | null>(null);
+  const [invalid, setInvalid] = useState<{
+    source: ImportSource;
+    message?: string;
+  } | null>(null);
+  const [preview, setPreview] = useState<
+    | (ImportPreviewData & {
+        source: ImportSource;
+        file: File;
+        parsed: ParsedImportFile;
+      })
+    | null
+  >(null);
 
   const onFilesSelect = async (files: File[], source: ImportSource) => {
-    setInvalidSource(null);
+    setInvalid(null);
+    setPreview(null);
     // Checked here so a wrong file gets an explanation next to its source. The
     // parser's own message is about the syntax of the file.
-    let parsed;
+    let read;
     try {
-      parsed = parseImportFiles(
+      read = await readImportFiles(files, source);
+    } catch (error) {
+      setInvalid({
         source,
-        await Promise.all(files.map((file) => file.text())),
-      );
-    } catch {
-      setInvalidSource(source);
+        message:
+          error instanceof ImportArchiveError
+            ? t("settings.import.invalid_archive")
+            : undefined,
+      });
       return;
     }
-    // Any other failure has already been reported by the hook.
-    runUploadBookmarkFile({ file: files[0], source, parsed }).catch(
-      () => undefined,
-    );
+    if (read.inputs.length === 0) {
+      setInvalid({
+        source,
+        message: t("settings.import.archive_without_saved"),
+      });
+      return;
+    }
+    let parsed;
+    try {
+      parsed = parseImportFiles(source, read.inputs);
+    } catch {
+      setInvalid({ source });
+      return;
+    }
+    setPreview({
+      source,
+      file: files[0],
+      parsed,
+      name:
+        files.length > 1 ? files.map((f) => f.name).join(", ") : files[0].name,
+      summary: summarizeImport(source, parsed),
+      ignoredFiles: [...read.problems, ...parsed.ignoredFiles],
+    });
+  };
+
+  const onImport = () => {
+    if (!preview) return;
+    const { file, source, parsed } = preview;
+    setPreview(null);
+    // Any failure has already been reported by the hook.
+    runUploadBookmarkFile({ file, source, parsed }).catch(() => undefined);
   };
 
   const providers = useMemo(() => {
     const query = search.trim().toLowerCase();
     return IMPORT_PROVIDERS.map((provider) => ({
       ...provider,
+      accept: IMPORT_ARCHIVE_ENTRIES[provider.source]
+        ? `.zip,${provider.accept}`
+        : provider.accept,
       // Not a product's name, so this one does get translated.
       name:
         provider.source === "html"
@@ -275,6 +364,13 @@ function ImportSection() {
           <AlertDescription>{quotaError}</AlertDescription>
         </Alert>
       )}
+      {preview && (
+        <ImportPreview
+          preview={preview}
+          onImport={onImport}
+          onCancel={() => setPreview(null)}
+        />
+      )}
       <Input
         type="search"
         variant="filled"
@@ -293,7 +389,12 @@ function ImportSection() {
               name={provider.name}
               accept={provider.accept}
               multiple={provider.multiple}
-              isFileInvalid={invalidSource === provider.source}
+              isFileInvalid={invalid?.source === provider.source}
+              invalidMessage={
+                invalid?.source === provider.source
+                  ? invalid.message
+                  : undefined
+              }
               onFilesSelect={(files) => onFilesSelect(files, provider.source)}
             />
           ))}
