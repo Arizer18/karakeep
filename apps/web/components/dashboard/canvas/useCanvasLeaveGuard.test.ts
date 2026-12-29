@@ -28,6 +28,10 @@ function setup() {
   const handlers: CanvasSaveHandlers = {
     saveItems: vi.fn().mockResolvedValue({ ok: true }),
     saveViewport: vi.fn().mockResolvedValue({ ok: true }),
+    fetchLatest: vi.fn(),
+    onAdopt: vi.fn(),
+    onConflict: vi.fn(),
+    saveDraft: vi.fn(),
     onSaving: vi.fn(),
     onSaved: vi.fn(),
     onError: vi.fn(),

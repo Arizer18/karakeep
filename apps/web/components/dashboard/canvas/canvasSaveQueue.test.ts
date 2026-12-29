@@ -34,6 +34,10 @@ function setup() {
   const handlers: CanvasSaveHandlers = {
     saveItems: vi.fn().mockResolvedValue({ ok: true }),
     saveViewport: vi.fn().mockResolvedValue({ ok: true }),
+    fetchLatest: vi.fn(),
+    onAdopt: vi.fn(),
+    onConflict: vi.fn(),
+    saveDraft: vi.fn(),
     onSaving: vi.fn(),
     onSaved: vi.fn(),
     onError: vi.fn(),
@@ -254,6 +258,8 @@ describe("createCanvasSaveQueue", () => {
 
     queue.markItemsDirty();
     const pending = queue.flush();
+    await Promise.resolve(); // the save is in flight
+    expect(handlers.saveItems).toHaveBeenCalledOnce();
     // Deleting the canvas resets the queue and selects another one.
     queue.reset();
     snapshot.canvasId = "canvas-b";
