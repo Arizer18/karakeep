@@ -304,6 +304,117 @@ describe("Canvases Routes", () => {
     expect(got.items).toHaveLength(2);
   });
 
+  describe("versions and stable item ids", () => {
+    test<CustomTestContext>("items keep their ids across saves", async ({
+      apiCallers,
+    }) => {
+      const api = apiCallers[0];
+      const c = await api.canvases.create({ name: "Ids" });
+      const first = await api.canvases.save({
+        canvasId: c!.id,
+        items: [note("a"), note("b")],
+      });
+      expect(first.itemIds).toHaveLength(2);
+      const [idA, idB] = first.itemIds;
+
+      // Edit a, drop b, add c, and put a on top.
+      const second = await api.canvases.save({
+        canvasId: c!.id,
+        items: [{ ...note("c") }, { ...note("a, edited", 50, 60), id: idA }],
+      });
+      expect(second.itemIds[1]).toBe(idA);
+      expect(second.itemIds[0]).not.toBe(idB);
+
+      const got = await api.canvases.get({ canvasId: c!.id });
+      expect(got.items.map((i) => [i.id, i.content, i.x])).toEqual([
+        [second.itemIds[0], "c", 10],
+        [idA, "a, edited", 50],
+      ]);
+    });
+
+    test<CustomTestContext>("ids from elsewhere aren't reused", async ({
+      apiCallers,
+    }) => {
+      const [owner, other] = apiCallers;
+      const mine = await owner.canvases.create({ name: "Mine" });
+      const { itemIds } = await owner.canvases.save({
+        canvasId: mine!.id,
+        items: [note("private")],
+      });
+
+      // Another user (or another canvas) names that id: it becomes a new item.
+      const theirs = await other!.canvases.create({ name: "Theirs" });
+      const res = await other!.canvases.save({
+        canvasId: theirs!.id,
+        items: [{ ...note("hijack"), id: itemIds[0] }],
+      });
+      expect(res.itemIds[0]).not.toBe(itemIds[0]);
+      const ownerItems = (await owner.canvases.get({ canvasId: mine!.id }))
+        .items;
+      expect(ownerItems.map((i) => [i.id, i.content])).toEqual([
+        [itemIds[0], "private"],
+      ]);
+
+      // A duplicated id only keeps the first occurrence.
+      const dup = await owner.canvases.save({
+        canvasId: mine!.id,
+        items: [
+          { ...note("one"), id: itemIds[0] },
+          { ...note("two"), id: itemIds[0] },
+        ],
+      });
+      expect(dup.itemIds[0]).toBe(itemIds[0]);
+      expect(dup.itemIds[1]).not.toBe(itemIds[0]);
+    });
+
+    test<CustomTestContext>("baseVersion rejects stale saves", async ({
+      apiCallers,
+    }) => {
+      const api = apiCallers[0];
+      const c = await api.canvases.create({ name: "Versions" });
+      expect((await api.canvases.get({ canvasId: c!.id })).canvas.version).toBe(
+        0,
+      );
+
+      const tabA = await api.canvases.save({
+        canvasId: c!.id,
+        items: [note("from A")],
+        baseVersion: 0,
+      });
+      expect(tabA.version).toBe(1);
+
+      // Another tab still based on version 0 is rejected and changes nothing.
+      await expect(
+        api.canvases.save({
+          canvasId: c!.id,
+          items: [note("from B")],
+          baseVersion: 0,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      const got = await api.canvases.get({ canvasId: c!.id });
+      expect(got.canvas.version).toBe(1);
+      expect(got.items.map((i) => i.content)).toEqual(["from A"]);
+
+      // Clients that don't send a version keep last-write-wins.
+      const legacy = await api.canvases.save({
+        canvasId: c!.id,
+        items: [note("legacy")],
+      });
+      expect(legacy.version).toBe(2);
+
+      // Viewport changes don't bump the version.
+      await api.canvases.saveViewport({
+        canvasId: c!.id,
+        viewportX: 5,
+        viewportY: 5,
+        zoom: 1,
+      });
+      expect((await api.canvases.get({ canvasId: c!.id })).canvas.version).toBe(
+        2,
+      );
+    });
+  });
+
   describe("API key scopes", () => {
     // An API-key caller acting as the first seeded user.
     async function keyCaller(

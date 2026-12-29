@@ -825,6 +825,9 @@ export const visualCanvases = sqliteTable(
     viewportX: real("viewportX").notNull().default(0),
     viewportY: real("viewportY").notNull().default(0),
     zoom: real("zoom").notNull().default(1),
+    // Bumped by every items save; lets a client detect that the canvas was
+    // changed elsewhere since it loaded it.
+    version: integer("version").notNull().default(0),
     createdAt: createdAtField(),
   },
   (c) => [index("visualCanvases_userId_idx").on(c.userId)],

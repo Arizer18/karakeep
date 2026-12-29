@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import {
@@ -122,7 +122,13 @@ export const canvasesAppRouter = router({
     }),
   save: proc
     .input(
-      z.object({ canvasId: z.string(), items: z.array(itemInput).max(1000) }),
+      z.object({
+        canvasId: z.string(),
+        items: z.array(itemInput).max(1000),
+        // The version the client's items are based on. When given, the save is
+        // rejected if the canvas changed since; without it the last write wins.
+        baseVersion: z.number().int().nonnegative().optional(),
+      }),
     )
     .mutation(async ({ ctx, input }) => {
       const canvas = await getOwnedCanvas(ctx, input.canvasId);
@@ -149,24 +155,81 @@ export const canvasesAppRouter = router({
         }
       }
       // better-sqlite3 transactions are synchronous: every statement must be
-      // executed explicitly with .run().
-      ctx.db.transaction((tx) => {
-        tx.delete(visualCanvasItems)
-          .where(eq(visualCanvasItems.canvasId, canvas.id))
-          .run();
-        if (input.items.length) {
-          tx.insert(visualCanvasItems)
-            .values(
-              // Array order is the stacking order (last item on top).
-              input.items.map(({ id: _id, ...item }, sortOrder) => ({
-                ...item,
-                canvasId: canvas.id,
-                sortOrder,
-              })),
-            )
-            .run();
+      // executed explicitly with .run()/.all()/.get().
+      return ctx.db.transaction((tx) => {
+        const [bumped] = tx
+          .update(visualCanvases)
+          .set({ version: sql`${visualCanvases.version} + 1` })
+          .where(
+            and(
+              eq(visualCanvases.id, canvas.id),
+              input.baseVersion === undefined
+                ? undefined
+                : eq(visualCanvases.version, input.baseVersion),
+            ),
+          )
+          .returning({ version: visualCanvases.version })
+          .all();
+        if (!bumped) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "The canvas was changed elsewhere",
+          });
         }
+
+        // Items keep their ids across saves. An id is only reused if it is an
+        // item of this canvas; anything else is a new item with a new id.
+        const existing = new Map(
+          tx
+            .select()
+            .from(visualCanvasItems)
+            .where(eq(visualCanvasItems.canvasId, canvas.id))
+            .all()
+            .map((row) => [row.id, row]),
+        );
+        const kept = new Set<string>();
+        const plan = input.items.map(({ id, ...item }, sortOrder) => {
+          const row = { ...item, sortOrder };
+          if (id && existing.has(id) && !kept.has(id)) {
+            kept.add(id);
+            return { id, row };
+          }
+          return { id: undefined, row };
+        });
+
+        tx.delete(visualCanvasItems)
+          .where(
+            and(
+              eq(visualCanvasItems.canvasId, canvas.id),
+              kept.size
+                ? notInArray(visualCanvasItems.id, [...kept])
+                : undefined,
+            ),
+          )
+          .run();
+        const itemIds = plan.map(({ id, row }) => {
+          if (id) {
+            const prev = existing.get(id)!;
+            const changed = (Object.keys(row) as (keyof typeof row)[]).some(
+              (k) => prev[k] !== row[k],
+            );
+            if (changed) {
+              tx.update(visualCanvasItems)
+                .set(row)
+                .where(eq(visualCanvasItems.id, id))
+                .run();
+            }
+            return id;
+          }
+          return tx
+            .insert(visualCanvasItems)
+            .values({ ...row, canvasId: canvas.id })
+            .returning({ id: visualCanvasItems.id })
+            .get().id;
+        });
+        // Array order is the stacking order (last item on top); itemIds
+        // follows the input order.
+        return { ok: true as const, version: bumped.version, itemIds };
       });
-      return { ok: true };
     }),
 });

@@ -729,6 +729,13 @@
       "when": 1798535567003,
       "tag": "0103_add_visual_canvases",
       "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "6",
+      "when": 1798536205333,
+      "tag": "0104_add_visual_canvas_version",
+      "breakpoints": true
     }
   ]
 }
