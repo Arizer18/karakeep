@@ -12,11 +12,23 @@ export interface CanvasSnapshot {
   view: CanvasView;
 }
 
+export interface CanvasItemsSaveInput {
+  canvasId: string;
+  items: Omit<CanvasItem, "key">[];
+}
+
+/**
+ * Why a flush happens while leaving: the page was hidden (it may be frozen or
+ * discarded next) or it is unloading (nothing after this runs).
+ */
+export type CanvasLeaveReason = "hidden" | "unload";
+
 export interface CanvasSaveHandlers {
-  saveItems: (input: {
-    canvasId: string;
-    items: Omit<CanvasItem, "key">[];
-  }) => Promise<unknown>;
+  /** keepalive: send it so that it survives the page going away. */
+  saveItems: (
+    input: CanvasItemsSaveInput,
+    options: { keepalive: boolean },
+  ) => Promise<unknown>;
   saveViewport: (input: {
     canvasId: string;
     viewportX: number;
@@ -32,6 +44,10 @@ export interface CanvasSaveHandlers {
  * Serialized autosave for one canvas workspace. Saves run one after another
  * so an older payload can never land last. A failed items save stays dirty so
  * the next flush (an edit, or an explicit retry) sends it again.
+ *
+ * When the page is left, pending item edits go out with keepalive. On unload
+ * they are sent right away instead of after earlier saves, since nothing
+ * queued runs afterwards.
  */
 export function createCanvasSaveQueue(
   getSnapshot: () => CanvasSnapshot,
@@ -48,7 +64,7 @@ export function createCanvasSaveQueue(
   const hasUnsavedItems = () => itemsDirty || itemSavesInFlight > 0;
 
   /** Queue saves for any dirty state; resolves false if the items save failed. */
-  const flush = (): Promise<boolean> => {
+  const flush = (leaving?: CanvasLeaveReason): Promise<boolean> => {
     const { canvasId, items, view } = getSnapshot();
     const handlers = getHandlers();
     if (!canvasId) return chain.then(() => !failed);
@@ -60,9 +76,9 @@ export function createCanvasSaveQueue(
       };
       itemSavesInFlight++;
       handlers.onSaving();
-      chain = chain.then(async () => {
+      const send = async () => {
         try {
-          await handlers.saveItems(payload);
+          await handlers.saveItems(payload, { keepalive: !!leaving });
           itemSavesInFlight--;
           failed = false;
           handlers.onSaved(canvasId);
@@ -75,7 +91,13 @@ export function createCanvasSaveQueue(
           }
           handlers.onError(canvasId, e as Error);
         }
-      });
+      };
+      if (leaving === "unload") {
+        const sent = send();
+        chain = chain.then(() => sent);
+      } else {
+        chain = chain.then(send);
+      }
     }
     if (viewDirty) {
       viewDirty = false;

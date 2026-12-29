@@ -50,11 +50,60 @@ describe("createCanvasSaveQueue", () => {
     const { handlers, queue } = setup();
     queue.markItemsDirty();
     expect(await queue.flush()).toBe(true);
-    expect(handlers.saveItems).toHaveBeenCalledWith({
-      canvasId: "canvas-a",
-      items: [expect.not.objectContaining({ key: expect.anything() })],
-    });
+    expect(handlers.saveItems).toHaveBeenCalledWith(
+      {
+        canvasId: "canvas-a",
+        items: [expect.not.objectContaining({ key: expect.anything() })],
+      },
+      { keepalive: false },
+    );
     expect(queue.isDirty()).toBe(false);
+  });
+
+  it("on unload, sends right away instead of after an in-flight save", async () => {
+    const { snapshot, handlers, queue } = setup();
+    const slow = deferred();
+    vi.mocked(handlers.saveItems).mockReturnValueOnce(slow.promise);
+
+    queue.markItemsDirty();
+    void queue.flush(); // autosave in flight
+    await Promise.resolve();
+    expect(handlers.saveItems).toHaveBeenCalledTimes(1);
+    snapshot.items = [note("k1", "last words")];
+    queue.markItemsDirty();
+    const leaving = queue.flush("unload");
+    // Sent now, without waiting for the first save to finish.
+    expect(handlers.saveItems).toHaveBeenCalledTimes(2);
+    expect(handlers.saveItems).toHaveBeenLastCalledWith(
+      {
+        canvasId: "canvas-a",
+        items: [expect.objectContaining({ content: "last words" })],
+      },
+      { keepalive: true },
+    );
+    slow.resolve();
+    expect(await leaving).toBe(true);
+    expect(queue.hasUnsavedItems()).toBe(false);
+  });
+
+  it("when hidden, a keepalive save still waits for the one in flight", async () => {
+    const { snapshot, handlers, queue } = setup();
+    const slow = deferred();
+    vi.mocked(handlers.saveItems).mockReturnValueOnce(slow.promise);
+
+    queue.markItemsDirty();
+    void queue.flush();
+    snapshot.items = [note("k1", "newer")];
+    queue.markItemsDirty();
+    const hidden = queue.flush("hidden");
+    await Promise.resolve();
+    // The page is still alive, so order is kept.
+    expect(handlers.saveItems).toHaveBeenCalledTimes(1);
+    slow.resolve();
+    expect(await hidden).toBe(true);
+    expect(handlers.saveItems).toHaveBeenLastCalledWith(expect.anything(), {
+      keepalive: true,
+    });
   });
 
   it("settle waits for a save that is already in flight", async () => {
@@ -96,10 +145,13 @@ describe("createCanvasSaveQueue", () => {
     // Retry sends the same canvas's latest items again.
     snapshot.items = [note("k1", "first, edited")];
     expect(await queue.flush()).toBe(true);
-    expect(handlers.saveItems).toHaveBeenLastCalledWith({
-      canvasId: "canvas-a",
-      items: [expect.objectContaining({ content: "first, edited" })],
-    });
+    expect(handlers.saveItems).toHaveBeenLastCalledWith(
+      {
+        canvasId: "canvas-a",
+        items: [expect.objectContaining({ content: "first, edited" })],
+      },
+      { keepalive: false },
+    );
     expect(queue.isDirty()).toBe(false);
     expect(await queue.settle()).toBe(true);
   });
@@ -118,10 +170,13 @@ describe("createCanvasSaveQueue", () => {
 
     expect(await switching).toBe(true);
     expect(handlers.saveItems).toHaveBeenCalledTimes(2);
-    expect(handlers.saveItems).toHaveBeenLastCalledWith({
-      canvasId: "canvas-a",
-      items: [expect.objectContaining({ content: "typed during save" })],
-    });
+    expect(handlers.saveItems).toHaveBeenLastCalledWith(
+      {
+        canvasId: "canvas-a",
+        items: [expect.objectContaining({ content: "typed during save" })],
+      },
+      { keepalive: false },
+    );
   });
 
   it("runs saves in order so an older payload never lands last", async () => {
