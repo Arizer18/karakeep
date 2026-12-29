@@ -14,7 +14,17 @@ export interface CanvasSnapshot {
 
 export interface CanvasItemsSaveInput {
   canvasId: string;
-  items: Omit<CanvasItem, "key">[];
+  items: (Omit<CanvasItem, "key"> & { id: string })[];
+}
+
+/** Server item ids in payload order, if the server returned them. */
+function getItemIds(result: unknown, count: number): string[] | null {
+  const ids = (result as { itemIds?: unknown } | null | undefined)?.itemIds;
+  return Array.isArray(ids) &&
+    ids.length === count &&
+    ids.every((id) => typeof id === "string")
+    ? ids
+    : null;
 }
 
 /**
@@ -58,6 +68,10 @@ export function createCanvasSaveQueue(
   let failed = false;
   let itemSavesInFlight = 0;
   let chain: Promise<unknown> = Promise.resolve();
+  // Server ids of items added here, so later saves update them in place.
+  // Loaded items use their server id as key already. Servers that don't
+  // return ids just get the client keys, which they ignore.
+  const serverIds = new Map<string, string>();
 
   const isDirty = () => itemsDirty || viewDirty;
   // Item edits that aren't on the server yet: pending or still being sent.
@@ -70,15 +84,26 @@ export function createCanvasSaveQueue(
     if (!canvasId) return chain.then(() => !failed);
     if (itemsDirty) {
       itemsDirty = false;
-      const payload = {
-        canvasId,
-        items: items.map(({ key: _key, ...item }) => item),
-      };
+      const keys = items.map((item) => item.key);
       itemSavesInFlight++;
       handlers.onSaving();
       const send = async () => {
+        // Ids are looked up when sending: an earlier save may have just
+        // returned the ids of items added since.
+        const payload = {
+          canvasId,
+          items: items.map(({ key, ...item }) => ({
+            ...item,
+            id: serverIds.get(key) ?? key,
+          })),
+        };
         try {
-          await handlers.saveItems(payload, { keepalive: !!leaving });
+          const result = await handlers.saveItems(payload, {
+            keepalive: !!leaving,
+          });
+          getItemIds(result, keys.length)?.forEach((id, i) => {
+            if (id !== keys[i]) serverIds.set(keys[i]!, id);
+          });
           itemSavesInFlight--;
           failed = false;
           handlers.onSaved(canvasId);
@@ -130,6 +155,7 @@ export function createCanvasSaveQueue(
       itemsDirty = false;
       viewDirty = false;
       failed = false;
+      serverIds.clear();
     },
     flush,
     /**

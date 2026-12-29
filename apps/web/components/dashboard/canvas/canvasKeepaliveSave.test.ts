@@ -11,6 +11,7 @@ const input = {
   canvasId: "canvas-a",
   items: [
     {
+      id: "item-1",
       bookmarkId: null,
       kind: "note" as const,
       x: 1.5,
@@ -52,10 +53,15 @@ describe("buildKeepaliveSaveRequest", () => {
 });
 
 describe("sendKeepaliveSave", () => {
-  it("resolves on success", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response("{}"));
+  it("resolves to the mutation result", async () => {
+    const result = { ok: true, version: 3, itemIds: ["item-1"] };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ result: { data: { json: result } } })),
+      );
     vi.stubGlobal("fetch", fetchMock);
-    await expect(sendKeepaliveSave(input)).resolves.toBeUndefined();
+    await expect(sendKeepaliveSave(input)).resolves.toEqual(result);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/trpc/canvases.save",
       expect.objectContaining({ keepalive: true }),

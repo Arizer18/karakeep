@@ -46,7 +46,7 @@ function setup() {
 }
 
 describe("createCanvasSaveQueue", () => {
-  it("sends items without client keys", async () => {
+  it("sends items by id, without client keys", async () => {
     const { handlers, queue } = setup();
     queue.markItemsDirty();
     expect(await queue.flush()).toBe(true);
@@ -57,7 +57,45 @@ describe("createCanvasSaveQueue", () => {
       },
       { keepalive: false },
     );
+    // A loaded item's key is its server id.
+    expect(vi.mocked(handlers.saveItems).mock.calls[0]![0].items[0]!.id).toBe(
+      "k1",
+    );
     expect(queue.isDirty()).toBe(false);
+  });
+
+  it("uses the server's ids for new items in later saves", async () => {
+    const { snapshot, handlers, queue } = setup();
+    const slow = deferred();
+    vi.mocked(handlers.saveItems)
+      .mockImplementationOnce(async () => {
+        await slow.promise;
+        return { ok: true, version: 1, itemIds: ["k1", "srv-2"] };
+      })
+      .mockResolvedValue({ ok: true });
+    snapshot.items = [note("k1", "loaded"), note("local-2", "new")];
+    queue.markItemsDirty();
+    void queue.flush();
+    // Edited again while the first save is in flight.
+    snapshot.items = [note("k1", "loaded"), note("local-2", "new, edited")];
+    queue.markItemsDirty();
+    const second = queue.flush();
+    slow.resolve();
+    await second;
+    const ids = (call: number) =>
+      vi.mocked(handlers.saveItems).mock.calls[call]![0].items.map((i) => i.id);
+    expect(ids(0)).toEqual(["k1", "local-2"]);
+    expect(ids(1)).toEqual(["k1", "srv-2"]);
+
+    // A server without ids (older version) just gets the keys.
+    queue.reset();
+    snapshot.items = [note("local-3", "x")];
+    queue.markItemsDirty();
+    await queue.flush();
+    snapshot.items = [note("local-3", "y")];
+    queue.markItemsDirty();
+    await queue.flush();
+    expect(ids(3)).toEqual(["local-3"]);
   });
 
   it("on unload, sends right away instead of after an in-flight save", async () => {

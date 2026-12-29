@@ -30,19 +30,21 @@ export function buildKeepaliveSaveRequest(
 }
 
 /**
- * Send a canvas save that outlives the page, or return null if the payload
+ * Send a canvas save that outlives the page, resolving to the mutation's
+ * result (if the page is still around to read it). Returns null if the payload
  * is too large for keepalive and the normal path has to be used instead.
  */
 export function sendKeepaliveSave(
   input: CanvasItemsSaveInput,
-): Promise<void> | null {
+): Promise<unknown> | null {
   const request = buildKeepaliveSaveRequest(input);
   if (!request) return null;
   return fetch(request.url, request.init).then(async (res) => {
-    if (res.ok) return;
     const body = (await res.json().catch(() => null)) as {
+      result?: { data?: { json?: unknown } };
       error?: { json?: { message?: string } };
     } | null;
+    if (res.ok) return body?.result?.data?.json;
     throw new Error(body?.error?.json?.message ?? res.statusText);
   });
 }
