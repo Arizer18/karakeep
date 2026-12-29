@@ -6,12 +6,6 @@ import ActionConfirmingDialog from "@/components/ui/action-confirming-dialog";
 import { ActionButton } from "@/components/ui/action-button";
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
   Empty,
   EmptyContent,
   EmptyDescription,
@@ -19,102 +13,99 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { toast } from "@/components/ui/sonner";
 import { useTranslation } from "@/lib/i18n/client";
+import { cn } from "@/lib/utils";
 import {
   useMutation,
   useQueries,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import {
-  LayoutDashboard,
-  Maximize,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  StickyNote,
-  Trash2,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
+import { LayoutDashboard, Maximize, Plus, ZoomIn, ZoomOut } from "lucide-react";
 
 import { useTRPC } from "@karakeep/shared-react/trpc";
+import { BookmarkTypes } from "@karakeep/shared/types/bookmarks";
+import { zUploadResponseSchema } from "@karakeep/shared/types/uploads";
+import { getAssetUrl } from "@karakeep/shared/utils/assetUtils";
 
-import type { BookmarkPreview } from "./bookmarkPreview";
-import type { CanvasItem, ItemPointerAction } from "./CanvasItemView";
+import type { CanvasCardContextValue } from "./canvasCardBodies";
+import type { CanvasCommand } from "./CanvasContextMenu";
+import type { CanvasClip } from "./canvasItemOps";
+import type { CardPatch } from "./CanvasItemView";
+import type { CanvasToolId, SelectionAction } from "./CanvasToolbar";
 import type {
-  CanvasLatest,
-  CanvasSaveHandlers,
-  CanvasView,
-} from "./canvasSaveQueue";
+  CanvasItem,
+  CanvasItemKind,
+  ConnectorEnd,
+  Point,
+} from "./canvasTypes";
+import type { ShortcutCommand } from "./useCanvasShortcuts";
 import BookmarkPickerDialog from "./BookmarkPickerDialog";
 import { getBookmarkPreview } from "./bookmarkPreview";
-import { itemsToLoad, takeCanvasDraft, writeCanvasDraft } from "./canvasDrafts";
-import { sendKeepaliveSave } from "./canvasKeepaliveSave";
+import {
+  CanvasCardContext,
+  cardBodies,
+  documentBody,
+} from "./canvasCardBodies";
+import CanvasConnectorLayer from "./CanvasConnectorLayer";
+import CanvasContextMenu from "./CanvasContextMenu";
+import { useCanvasDnd } from "./canvasDnd";
+import {
+  boundsOf,
+  clampZoom,
+  findFreeSpot,
+  itemBox,
+  toWorld,
+} from "./canvasGeometry";
+import CanvasHeader from "./CanvasHeader";
+import { createCanvasHistory } from "./canvasHistory";
+import {
+  cloneClip,
+  clipText,
+  copyItems,
+  deleteItems,
+  groupIntoColumn,
+  moveIntoColumn,
+  moveItems,
+  moveLayer,
+  newKey,
+  releaseFromColumns,
+} from "./canvasItemOps";
 import CanvasItemView from "./CanvasItemView";
+import {
+  canJoinColumn,
+  columnAt,
+  columnDropSlot,
+  columnOf,
+  indexItems,
+  renderOrder,
+} from "./canvasLayout";
 import CanvasNameDialog from "./CanvasNameDialog";
-import { createCanvasSaveQueue } from "./canvasSaveQueue";
-import { useCanvasLeaveGuard } from "./useCanvasLeaveGuard";
+import CanvasShortcutsSheet from "./CanvasShortcutsSheet";
+import CanvasToolbar, { CANVAS_TOOLS } from "./CanvasToolbar";
+import { boardCanvasId, connectorData } from "./canvasTypes";
+import BookmarkLibraryPanel from "./library/BookmarkLibraryPanel";
+import { useCanvasDocument } from "./useCanvasDocument";
+import { emptyOverlay, useCanvasInteractions } from "./useCanvasInteractions";
+import { useCanvasShortcuts } from "./useCanvasShortcuts";
 
-const MIN_ZOOM = 0.1;
-const MAX_ZOOM = 4;
-const SAVE_DELAY_MS = 600;
-const MIN_W = 120;
-const MIN_H = 80;
+const ALL_TOOLS = CANVAS_TOOLS.map((tool) => tool.id);
+// What a server from before the workspace items understands.
+const BASIC_TOOLS: CanvasToolId[] = ["note", "link"];
 
-type View = CanvasView;
+// The internal clipboard; the system clipboard gets the plain text.
+let clipboard: { clip: CanvasClip; text: string; cut: boolean } | null = null;
 
-type Interaction =
-  | { type: "pan"; startX: number; startY: number; orig: View }
-  | {
-      type: "move" | "resize";
-      key: string;
-      startX: number;
-      startY: number;
-      orig: CanvasItem;
-    };
-
-type SaveStatus = "idle" | "saving" | "saved" | "error" | "conflict";
-
-function toCanvasItems(
-  rows: {
-    id: string;
-    bookmarkId: string | null;
-    kind: "bookmark" | "note";
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    content: string;
-  }[],
-): CanvasItem[] {
-  return rows.map((v) => ({
-    key: v.id,
-    bookmarkId: v.bookmarkId,
-    kind: v.kind,
-    x: v.x,
-    y: v.y,
-    width: v.width,
-    height: v.height,
-    content: v.content,
-  }));
-}
-
-const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
-
-let keyCounter = 0;
-const newKey = () =>
-  typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : `local-${Date.now()}-${keyCounter++}`;
+const isUrl = (text: string) => {
+  if (!/^https?:\/\/\S+$/i.test(text)) return false;
+  try {
+    new URL(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 export default function CanvasWorkspace() {
   const { t } = useTranslation();
@@ -125,35 +116,30 @@ export default function CanvasWorkspace() {
   const searchParams = useSearchParams();
 
   const boardsQ = useQuery(api.canvases.list.queryOptions());
-  const saveMutation = useMutation(api.canvases.save.mutationOptions());
-  const saveViewportMutation = useMutation(
-    api.canvases.saveViewport.mutationOptions(),
-  );
   const createMutation = useMutation(api.canvases.create.mutationOptions());
   const renameMutation = useMutation(api.canvases.rename.mutationOptions());
   const deleteMutation = useMutation(api.canvases.delete.mutationOptions());
+  const duplicateMutation = useMutation(
+    api.canvases.duplicate.mutationOptions(),
+  );
+  const moveMutation = useMutation(
+    api.canvases.moveItemsToBoard.mutationOptions(),
+  );
+  const createBookmarkMutation = useMutation(
+    api.bookmarks.createBookmark.mutationOptions(),
+  );
 
   // The selected canvas lives in the URL so a refresh reopens it.
   const requestedId = searchParams.get("canvas");
   const boards = boardsQ.data;
+  const roots = useMemo(
+    () => (boards ?? []).filter((b) => !b.parentCanvasId),
+    [boards],
+  );
   const board =
-    boards?.find((b) => b.id === requestedId) ?? boards?.[0] ?? undefined;
+    boards?.find((b) => b.id === requestedId) ?? roots[0] ?? boards?.[0];
   const boardId = board?.id ?? "";
 
-  const [items, setItems] = useState<CanvasItem[]>([]);
-  const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
-  const [hydratedFor, setHydratedFor] = useState<string | null>(null);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [status, setStatus] = useState<SaveStatus>("idle");
-  // The conflict is about edits recovered from a closed tab, not a live one.
-  const [recovered, setRecovered] = useState(false);
-  const [resolving, setResolving] = useState(false);
-  // Identifies this tab's local drafts.
-  const [tabId] = useState(newKey);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [renameOpen, setRenameOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
   // A canvas switch lasts until the URL points at the new canvas.
   const [pendingSwitch, setPendingSwitch] = useState<{
     from: string;
@@ -163,190 +149,66 @@ export default function CanvasWorkspace() {
     !!pendingSwitch &&
     pendingSwitch.from === boardId &&
     requestedId !== pendingSwitch.to;
-  // A note just added with "Add note", so typing goes straight into it.
-  const [focusKey, setFocusKey] = useState<string | null>(null);
 
-  const surfaceRef = useRef<HTMLDivElement>(null);
-  const interaction = useRef<Interaction | null>(null);
-  // Latest state for callbacks that outlive a render (timers, unmount, wheel).
-  const latest = useRef({ boardId, items, view });
-  latest.current = { boardId, items, view };
-  const lastTap = useRef<{ key: string; at: number } | null>(null);
-  // Save callbacks read the latest render's values; the queue itself is
-  // created once and also runs from unmount and pagehide.
-  const saveHandlers = useRef<CanvasSaveHandlers | null>(null);
-  saveHandlers.current = {
-    // Saves made while leaving the page go out with keepalive when they fit.
-    saveItems: (input, { keepalive }) =>
-      (keepalive && sendKeepaliveSave(input)) ||
-      saveMutation.mutateAsync(input),
-    saveViewport: saveViewportMutation.mutateAsync,
-    fetchLatest: async (canvasId): Promise<CanvasLatest> => {
-      const data = await queryClient.fetchQuery(
-        api.canvases.get.queryOptions({ canvasId }, { staleTime: 0 }),
-      );
-      return { version: data.canvas.version, items: toCanvasItems(data.items) };
-    },
-    onAdopt: (canvasId, adopted) => {
-      if (latest.current.boardId !== canvasId) return;
-      setItems(adopted);
-      setSelectedKey((k) => (adopted.some((i) => i.key === k) ? k : null));
-      setStatus("idle");
-    },
-    onConflict: (canvasId) => {
-      if (latest.current.boardId !== canvasId) return;
-      setRecovered(false);
-      setStatus("conflict");
-    },
-    saveDraft: (canvasId, draft) =>
-      writeCanvasDraft(window.localStorage, tabId, canvasId, draft),
-    onSaving: () => setStatus("saving"),
-    onSaved: (canvasId) => {
-      void queryClient.invalidateQueries({
-        queryKey: api.canvases.get.queryKey({ canvasId }),
-        refetchType: "none",
-      });
-      // Viewport changes don't count: only item edits make it "Saving…".
-      if (latest.current.boardId === canvasId && !queue.hasUnsavedItems()) {
-        setStatus("saved");
-      }
-    },
-    onError: (canvasId, e) => {
-      if (latest.current.boardId === canvasId) setStatus("error");
-      toast({
-        variant: "destructive",
-        description: `${t("canvases.save_failed")}: ${e.message}`,
-      });
-    },
-  };
-  const [queue] = useState(() =>
-    createCanvasSaveQueue(
-      () => ({
-        canvasId: latest.current.boardId,
-        items: latest.current.items,
-        view: latest.current.view,
-      }),
-      () => saveHandlers.current!,
-    ),
+  const [selection, setSelection] = useState<ReadonlySet<string>>(new Set());
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [overlay, setOverlayState] = useState(emptyOverlay);
+  const setOverlay = useCallback(
+    (patch: Partial<typeof emptyOverlay>) =>
+      setOverlayState((o) => ({ ...o, ...patch })),
+    [],
   );
+  const [history] = useState(createCanvasHistory);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [picker, setPicker] = useState<{ open: boolean; at: Point | null }>({
+    open: false,
+    at: null,
+  });
+  const [boardDialog, setBoardDialog] = useState<{ at: Point | null } | null>(
+    null,
+  );
+  const [createOpen, setCreateOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const uploadRef = useRef<HTMLInputElement>(null);
+  const uploadAt = useRef<Point | null>(null);
+  const pasteCount = useRef(0);
+  const lastPointer = useRef<Point | null>(null);
 
-  const boardQ = useQuery(
-    api.canvases.get.queryOptions(
+  const doc = useCanvasDocument(boardId, {
+    switching,
+    onReplaced: () => {
+      history.clear();
+      setSelection(new Set());
+      setEditingKey(null);
+    },
+  });
+  const { items, view, updateItems, updateView, queue, hydrated } = doc;
+  const index = useMemo(() => indexItems(items), [items]);
+
+  // Servers from before the workspace items don't keep styles, kinds or
+  // nested boards: offer only what they can save.
+  const fullServer =
+    !doc.boardQ.data || "parentCanvasId" in doc.boardQ.data.canvas;
+  const tools = fullServer ? ALL_TOOLS : BASIC_TOOLS;
+
+  const crumbsQ = useQuery(
+    api.canvases.breadcrumbs.queryOptions(
       { canvasId: boardId },
-      { enabled: !!boardId },
+      { enabled: !!boardId && fullServer },
     ),
   );
+  const crumbs = crumbsQ.data?.length
+    ? crumbsQ.data
+    : board
+      ? [{ id: board.id, name: board.name }]
+      : [];
+  const rootId = crumbs[0]?.id ?? boardId;
 
-  // Load the server state once per canvas selection. Later refetches (window
-  // focus, invalidation) must not clobber local edits.
-  useEffect(() => {
-    const data = boardQ.data;
-    if (
-      !boardId ||
-      hydratedFor === boardId ||
-      !data ||
-      data.canvas.id !== boardId ||
-      boardQ.isFetching ||
-      // Leaving this canvas: don't reload it from (stale) cache meanwhile.
-      switching
-    ) {
-      return;
-    }
-    // Edits a closed tab couldn't confirm come back as local edits.
-    const { items: loaded, restored } = itemsToLoad(
-      { version: data.canvas.version, items: toCanvasItems(data.items) },
-      takeCanvasDraft(window.localStorage, boardId),
-    );
-    setItems(loaded);
-    setView({
-      x: data.canvas.viewportX,
-      y: data.canvas.viewportY,
-      zoom: data.canvas.zoom,
-    });
-    setSelectedKey(null);
-    setFocusKey(null);
-    setPendingSwitch(null);
-    queue.reset(data.canvas.version, restored);
-    setRecovered(!!restored && queue.isConflict());
-    setStatus(queue.isConflict() ? "conflict" : "idle");
-    setHydratedFor(boardId);
-  }, [boardId, boardQ.data, boardQ.isFetching, hydratedFor, queue, switching]);
+  // ---- Bookmarks and boards shown on cards ---------------------------------
 
-  const hydrated = !!boardId && hydratedFor === boardId;
-
-  const flush = queue.flush;
-
-  // Debounced autosave.
-  useEffect(() => {
-    if (!hydrated || !queue.isDirty()) return;
-    const timer = window.setTimeout(() => void flush(), SAVE_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [hydrated, items, view, flush, queue]);
-
-  useCanvasLeaveGuard(queue);
-
-  // Pick up changes made elsewhere when coming back to the tab, as long as
-  // there's nothing unsaved here.
-  useEffect(() => {
-    if (!hydrated) return;
-    const check = () => {
-      if (document.visibilityState === "visible") void queue.checkForChanges();
-    };
-    window.addEventListener("focus", check);
-    document.addEventListener("visibilitychange", check);
-    return () => {
-      window.removeEventListener("focus", check);
-      document.removeEventListener("visibilitychange", check);
-    };
-  }, [hydrated, queue]);
-
-  const resolveConflict = async (action: "reload" | "keepMine") => {
-    setResolving(true);
-    try {
-      await (action === "reload" ? queue.reload() : queue.keepMine());
-    } catch (e) {
-      toast({
-        variant: "destructive",
-        description: (e as Error).message || t("common.something_went_wrong"),
-      });
-    } finally {
-      setResolving(false);
-    }
-  };
-
-  const updateItems = useCallback(
-    (fn: (prev: CanvasItem[]) => CanvasItem[]) => {
-      queue.markItemsDirty();
-      setItems(fn);
-      setStatus((s) => (s === "error" || s === "conflict" ? s : "saving"));
-    },
-    [queue],
-  );
-  const updateView = useCallback(
-    (fn: (prev: View) => View) => {
-      queue.markViewDirty();
-      setView(fn);
-    },
-    [queue],
-  );
-
-  // Leave a canvas only once its edits are saved. If saving fails, stay put
-  // with the edits intact; the status shows a retry button.
-  const selectBoard = async (id: string) => {
-    if (id === boardId || switching) return;
-    setPendingSwitch({ from: boardId, to: id });
-    const saved = await queue.settle();
-    if (!saved) {
-      setPendingSwitch(null);
-      return;
-    }
-    setHydratedFor(null);
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("canvas", id);
-    router.replace(`${pathname}?${params.toString()}`);
-  };
-
-  // Bookmark metadata for the cards on this canvas.
   const bookmarkIds = useMemo(
     () => [
       ...new Set(items.flatMap((i) => (i.bookmarkId ? [i.bookmarkId] : []))),
@@ -358,320 +220,953 @@ export default function CanvasWorkspace() {
       api.bookmarks.getBookmark.queryOptions({ bookmarkId }),
     ),
   });
-  const previews = new Map<
-    string,
-    { preview?: BookmarkPreview; missing: boolean }
-  >();
-  bookmarkIds.forEach((id, i) => {
-    const q = bookmarkQueries[i];
-    previews.set(id, {
-      preview: q?.data ? getBookmarkPreview(q.data) : undefined,
-      missing: !!q?.isError,
+  const bookmarkData = bookmarkQueries.map((q) => q.data);
+  const bookmarkErrors = bookmarkQueries.map((q) => q.isError).join();
+  // Changes when any bookmark loads or updates (a fixed-size dependency).
+  const bookmarkStamp = bookmarkQueries.map((q) => q.dataUpdatedAt).join();
+  const cardContext = useMemo<CanvasCardContextValue>(() => {
+    const previews: CanvasCardContextValue["previews"] = new Map();
+    bookmarkIds.forEach((id, i) => {
+      const data = bookmarkData[i];
+      previews.set(id, {
+        bookmark: data,
+        preview: data ? getBookmarkPreview(data) : undefined,
+        missing: bookmarkErrors.split(",")[i] === "true",
+      });
     });
-  });
+    const boardInfo: CanvasCardContextValue["boards"] = new Map(
+      (boards ?? []).map((b) => [
+        b.id,
+        { name: b.name, itemCount: b.itemCount ?? 0 },
+      ]),
+    );
+    return { previews, boards: boardInfo };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookmarkIds, boards, bookmarkErrors, bookmarkStamp]);
+  const onCanvas = useMemo(() => new Set(bookmarkIds), [bookmarkIds]);
+
+  const bookmarkOf = (id: string) => bookmarkData[bookmarkIds.indexOf(id)];
+
+  // Leaving edit mode takes the focus out of the card, so keys go back to
+  // the canvas.
+  useEffect(() => {
+    if (editingKey) return;
+    const el = document.activeElement;
+    if (
+      el instanceof HTMLElement &&
+      el.closest("[data-canvas-item],[data-connector-key]")
+    ) {
+      el.blur();
+    }
+  }, [editingKey]);
 
   // ---- Viewport helpers ----------------------------------------------------
 
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const surfaceSize = () => {
     const rect = surfaceRef.current?.getBoundingClientRect();
     return { w: rect?.width ?? 800, h: rect?.height ?? 600 };
   };
-
-  const zoomAt = useCallback(
-    (factor: number, px: number, py: number) =>
-      updateView((v) => {
-        const zoom = clampZoom(v.zoom * factor);
-        const k = zoom / v.zoom;
-        return { zoom, x: px - (px - v.x) * k, y: py - (py - v.y) * k };
-      }),
-    [updateView],
-  );
-
+  const clientToWorld = (x: number, y: number) => {
+    const rect = surfaceRef.current!.getBoundingClientRect();
+    return toWorld(view, x - rect.left, y - rect.top);
+  };
+  const viewCentre = () => {
+    const { w, h } = surfaceSize();
+    return toWorld(view, w / 2, h / 2);
+  };
   const zoomCentered = (factor: number) => {
     const { w, h } = surfaceSize();
-    zoomAt(factor, w / 2, h / 2);
+    interactions.zoomAt(factor, w / 2, h / 2);
   };
-
   const fitToContent = () => {
-    if (!items.length) {
+    const box = boundsOf(
+      items.filter((i) => i.kind !== "connector").map(itemBox),
+    );
+    if (!box) {
       updateView(() => ({ x: 0, y: 0, zoom: 1 }));
       return;
     }
     const { w, h } = surfaceSize();
-    const minX = Math.min(...items.map((i) => i.x));
-    const minY = Math.min(...items.map((i) => i.y));
-    const maxX = Math.max(...items.map((i) => i.x + i.width));
-    const maxY = Math.max(...items.map((i) => i.y + i.height));
     const pad = 48;
     const zoom = clampZoom(
-      Math.min(
-        (w - pad * 2) / (maxX - minX),
-        (h - pad * 2) / (maxY - minY),
-        1.25,
-      ),
+      Math.min((w - pad * 2) / box.width, (h - pad * 2) / box.height, 1.25),
     );
     updateView(() => ({
       zoom,
-      x: (w - (maxX - minX) * zoom) / 2 - minX * zoom,
-      y: (h - (maxY - minY) * zoom) / 2 - minY * zoom,
+      x: (w - box.width * zoom) / 2 - box.x * zoom,
+      y: (h - box.height * zoom) / 2 - box.y * zoom,
     }));
   };
 
-  // Wheel: scroll pans, pinch (ctrlKey) or ⌘/Ctrl + scroll zooms around the
-  // cursor. React's onWheel is passive, so this needs a native listener to be
-  // able to stop the browser from zooming or scrolling the page.
-  useEffect(() => {
-    const el = surfaceRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      const target = e.target as HTMLElement;
-      const textarea = target.closest("textarea");
-      if (
-        textarea &&
-        !e.ctrlKey &&
-        !e.metaKey &&
-        textarea.scrollHeight > textarea.clientHeight
-      ) {
-        return; // Let long notes scroll.
-      }
-      e.preventDefault();
-      if (e.ctrlKey || e.metaKey) {
-        const rect = el.getBoundingClientRect();
-        const factor = Math.exp(-Math.max(-50, Math.min(50, e.deltaY)) * 0.01);
-        zoomAt(factor, e.clientX - rect.left, e.clientY - rect.top);
-      } else {
-        updateView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
-      }
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, [hydrated, updateView, zoomAt]);
+  // ---- Editing helpers -----------------------------------------------------
 
-  // ---- Items ---------------------------------------------------------------
+  /** An edit that can be undone; `tag` merges quick edits of one kind. */
+  const change = useCallback(
+    (fn: (prev: CanvasItem[]) => CanvasItem[], tag?: string) => {
+      history.record(doc.latest.current.items, tag);
+      updateItems(fn);
+    },
+    [history, updateItems, doc.latest],
+  );
 
-  const placeNewItem = (width: number, height: number) => {
-    const { w, h } = surfaceSize();
-    const cascade = (items.length % 6) * 24;
-    return {
-      x: (w / 2 - view.x) / view.zoom - width / 2 + cascade,
-      y: (h / 2 - view.y) / view.zoom - height / 2 + cascade,
-    };
+  const select = (keys: Iterable<string>) => setSelection(new Set(keys));
+
+  /** Top-left for a w×h card: centred on `at`, or a free spot in view. */
+  const placeAt = (w: number, h: number, at: Point | null): Point => {
+    if (at) return { x: at.x - w / 2, y: at.y - h / 2 };
+    const boxes = items
+      .filter((i) => i.kind !== "connector" && !columnOf(index, i))
+      .map(itemBox);
+    return findFreeSpot(boxes, viewCentre(), w, h);
   };
 
-  const addBookmark = (bookmarkId: string) => {
+  /** Adds an item (dropped on a column: into it) and selects it. */
+  const addItem = (
+    item: Omit<CanvasItem, "key" | "x" | "y">,
+    at: Point | null,
+    edit = false,
+  ) => {
     const key = newKey();
-    updateItems((prev) => [
-      ...prev,
+    const pos = placeAt(item.width, item.height, at);
+    const full: CanvasItem = { ...item, key, ...pos };
+    const col =
+      at && canJoinColumn(full) ? columnAt(items, at, new Set()) : undefined;
+    change((prev) => {
+      const next = [...prev, full];
+      if (!col) return next;
+      const slot = columnDropSlot(indexItems(prev), col, at!.y, new Set());
+      return moveIntoColumn(next, new Set([key]), col.key, slot.index);
+    });
+    select([key]);
+    if (edit) setEditingKey(key);
+    revealBox({ ...pos, width: item.width, height: item.height });
+    return key;
+  };
+
+  /** Pans so that a new card placed out of view can be seen. */
+  const revealBox = (box: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }) => {
+    const { w, h } = surfaceSize();
+    const left = box.x * view.zoom + view.x;
+    const top = box.y * view.zoom + view.y;
+    const right = left + box.width * view.zoom;
+    const bottom = top + box.height * view.zoom;
+    if (left >= 0 && top >= 0 && right <= w && bottom <= h) return;
+    updateView((v) => ({
+      ...v,
+      x: w / 2 - (box.x + box.width / 2) * v.zoom,
+      y: h / 2 - (box.y + box.height / 2) * v.zoom,
+    }));
+  };
+
+  const addCard = (
+    kind: Exclude<CanvasItemKind, "connector" | "bookmark">,
+    at: Point | null,
+    {
+      edit = true,
+      data,
+      size,
+      content = "",
+    }: {
+      edit?: boolean;
+      data?: Record<string, unknown>;
+      size?: { width: number; height: number };
+      content?: string;
+    } = {},
+  ) => {
+    const entry = cardBodies[kind];
+    const { width, height } = size ?? entry.defaultSize;
+    return addItem(
       {
-        key,
+        bookmarkId: null,
+        kind,
+        width,
+        height,
+        content,
+        parentItemId: null,
+        style: {},
+        data: { ...entry.defaultData(), ...data },
+      },
+      at,
+      edit,
+    );
+  };
+
+  const addBookmark = (bookmarkId: string, at: Point | null) => {
+    const { width, height } = cardBodies.bookmark.defaultSize;
+    addItem(
+      {
         bookmarkId,
         kind: "bookmark",
-        width: 280,
-        height: 240,
+        width,
+        height,
         content: "",
-        ...placeNewItem(280, 240),
+        parentItemId: null,
+        style: {},
+        data: {},
       },
-    ]);
-    setSelectedKey(key);
-    setPickerOpen(false);
+      at,
+    );
   };
 
-  const addNote = () => {
+  const addLine = (from: ConnectorEnd, to: ConnectorEnd) => {
     const key = newKey();
-    updateItems((prev) => [
+    change((prev) => [
       ...prev,
       {
         key,
         bookmarkId: null,
-        kind: "note",
-        width: 240,
-        height: 180,
+        kind: "connector",
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
         content: "",
-        ...placeNewItem(240, 180),
+        parentItemId: null,
+        style: {},
+        data: { from, to, arrowEnd: true },
       },
     ]);
-    setSelectedKey(key);
-    setFocusKey(key);
+    select([key]);
   };
 
-  const removeItem = useCallback(
-    (key: string) => {
-      updateItems((prev) => prev.filter((i) => i.key !== key));
-      setSelectedKey((s) => (s === key ? null : s));
-    },
-    [updateItems],
-  );
+  const createBoardCard = async (name: string, at: Point | null) => {
+    try {
+      const row = await createMutation.mutateAsync({
+        name,
+        parentCanvasId: boardId,
+      });
+      await queryClient.invalidateQueries({
+        queryKey: api.canvases.list.queryKey(),
+      });
+      setBoardDialog(null);
+      if (row)
+        addCard("board", at, { edit: false, data: { canvasId: row.id } });
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        description: (e as Error).message || t("common.something_went_wrong"),
+      });
+    }
+  };
 
-  // Delete/Backspace removes the selected item, Escape clears the selection.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = document.activeElement;
-      if (
-        el instanceof HTMLInputElement ||
-        el instanceof HTMLTextAreaElement ||
-        (el instanceof HTMLElement && el.isContentEditable) ||
-        document.querySelector("[role=dialog]")
-      ) {
+  const createTool = (tool: CanvasToolId, client: Point | null) => {
+    const at = client ? clientToWorld(client.x, client.y) : null;
+    switch (tool) {
+      case "note":
+      case "todo":
+      case "table":
+      case "sketch":
+      case "column":
+        addCard(tool, at);
+        return;
+      case "document":
+        addCard("note", at, {
+          data: documentBody.defaultData(),
+          size: documentBody.defaultSize,
+        });
+        return;
+      case "line": {
+        const c = at ?? viewCentre();
+        addLine(
+          { point: { x: c.x - 90, y: c.y } },
+          { point: { x: c.x + 90, y: c.y } },
+        );
         return;
       }
-      if (e.key === "Escape") setSelectedKey(null);
-      if ((e.key === "Delete" || e.key === "Backspace") && selectedKey) {
-        e.preventDefault();
-        removeItem(selectedKey);
+      case "link":
+        setPicker({ open: true, at });
+        return;
+      case "upload":
+        uploadAt.current = at;
+        uploadRef.current?.click();
+        return;
+      case "board":
+        setBoardDialog({ at });
+        return;
+    }
+  };
+
+  const uploadFiles = async (files: File[], at: Point | null) => {
+    for (const [n, file] of files.entries()) {
+      try {
+        const form = new FormData();
+        form.append("file", file);
+        const resp = await fetch("/api/assets", { method: "POST", body: form });
+        if (!resp.ok) throw new Error((await resp.text()) || resp.statusText);
+        const asset = zUploadResponseSchema.parse(await resp.json());
+        const bookmark = await createBookmarkMutation.mutateAsync({
+          ...asset,
+          type: BookmarkTypes.ASSET,
+          assetType: asset.contentType === "application/pdf" ? "pdf" : "image",
+          source: "web",
+        });
+        addBookmark(
+          bookmark.id,
+          at ? { x: at.x + n * 30, y: at.y + n * 30 } : null,
+        );
+      } catch (e) {
+        toast({
+          variant: "destructive",
+          description: `${t("canvases.upload_failed")}: ${(e as Error).message}`,
+        });
       }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [selectedKey, removeItem]);
+    }
+  };
 
-  // ---- Pointer interactions ------------------------------------------------
-  // The surface captures the pointer for every gesture, so drags keep working
-  // when the cursor leaves the item or the resize handle.
+  const addLink = async (url: string, at: Point | null) => {
+    try {
+      // Saving an existing link returns that bookmark (duplicate detection).
+      const bookmark = await createBookmarkMutation.mutateAsync({
+        type: BookmarkTypes.LINK,
+        url,
+        source: "web",
+      });
+      addBookmark(bookmark.id, at);
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        description: (e as Error).message || t("common.something_went_wrong"),
+      });
+    }
+  };
 
-  const startItemAction = (
-    e: React.PointerEvent,
-    item: CanvasItem,
-    action: ItemPointerAction,
+  // Copies of board cards get copies of their boards.
+  const copyBoards = (copies: CanvasItem[]) => {
+    for (const copy of copies) {
+      const canvasId = boardCanvasId(copy);
+      if (!canvasId) continue;
+      duplicateMutation
+        .mutateAsync({ canvasId, parentCanvasId: boardId })
+        .then((row) => {
+          updateItems((prev) =>
+            prev.map((i) =>
+              i.key === copy.key
+                ? { ...i, data: { ...i.data, canvasId: row.id } }
+                : i,
+            ),
+          );
+          void queryClient.invalidateQueries({
+            queryKey: api.canvases.list.queryKey(),
+          });
+        })
+        .catch((e: Error) =>
+          toast({ variant: "destructive", description: e.message }),
+        );
+    }
+  };
+
+  const pasteClip = (
+    clip: CanvasClip,
+    at: Point | null,
+    keepBoards: boolean,
   ) => {
-    if (e.button !== 0) return;
-    setSelectedKey(item.key);
-    if (action === "select") return;
-    e.preventDefault();
-    e.stopPropagation();
-    // Bring to front; array order is the stacking order and is persisted.
-    if (items[items.length - 1]?.key !== item.key) {
-      updateItems((prev) => [
-        ...prev.filter((i) => i.key !== item.key),
-        ...prev.filter((i) => i.key === item.key),
-      ]);
+    const box =
+      boundsOf(clip.items.filter((i) => i.kind !== "connector").map(itemBox)) ??
+      boundsOf(clip.items.map(itemBox));
+    if (!box) return;
+    let dx: number;
+    let dy: number;
+    if (at) {
+      dx = at.x - (box.x + box.width / 2);
+      dy = at.y - (box.y + box.height / 2);
+    } else {
+      const step = 24 * ++pasteCount.current;
+      dx = step;
+      dy = step;
     }
-    interaction.current = {
-      type: action,
-      key: item.key,
-      startX: e.clientX,
-      startY: e.clientY,
-      orig: item,
-    };
-    surfaceRef.current?.setPointerCapture(e.pointerId);
-  };
-
-  const onSurfacePointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0 && e.button !== 1) return;
-    if (
-      (e.target as HTMLElement).closest("[data-canvas-item],[data-canvas-ui]")
-    )
-      return;
-    setSelectedKey(null);
-    (document.activeElement as HTMLElement | null)?.blur?.();
-    interaction.current = {
-      type: "pan",
-      startX: e.clientX,
-      startY: e.clientY,
-      orig: view,
-    };
-    surfaceRef.current?.setPointerCapture(e.pointerId);
-  };
-
-  const onSurfacePointerMove = (e: React.PointerEvent) => {
-    const it = interaction.current;
-    if (!it) return;
-    const dx = e.clientX - it.startX;
-    const dy = e.clientY - it.startY;
-    if (it.type === "pan") {
-      updateView((v) => ({ ...v, x: it.orig.x + dx, y: it.orig.y + dy }));
-      return;
-    }
-    const wdx = dx / view.zoom;
-    const wdy = dy / view.zoom;
-    updateItems((prev) =>
-      prev.map((i) => {
-        if (i.key !== it.key) return i;
-        return it.type === "move"
-          ? { ...i, x: it.orig.x + wdx, y: it.orig.y + wdy }
-          : {
-              ...i,
-              width: Math.max(MIN_W, it.orig.width + wdx),
-              height: Math.max(MIN_H, it.orig.height + wdy),
-            };
-      }),
+    const { items: copies } = cloneClip(clip, dx, dy);
+    change((prev) => [...prev, ...copies]);
+    select(
+      copies
+        .filter(
+          (c) =>
+            !c.parentItemId || !copies.some((p) => p.key === c.parentItemId),
+        )
+        .map((c) => c.key),
     );
+    if (!keepBoards) copyBoards(copies);
   };
 
-  const endInteraction = (e: React.PointerEvent) => {
-    const it = interaction.current;
-    if (!it) return;
-    interaction.current = null;
-    // A second tap on a bookmark card without dragging opens it. (dblclick
-    // isn't usable: with pointer capture it targets the surface.)
-    if (
-      it.type === "move" &&
-      it.orig.kind === "bookmark" &&
-      Math.hypot(e.clientX - it.startX, e.clientY - it.startY) < 4
-    ) {
-      const now = Date.now();
-      if (lastTap.current?.key === it.key && now - lastTap.current.at < 400) {
-        lastTap.current = null;
-        router.push(`/dashboard/preview/${it.orig.bookmarkId}`);
-      } else {
-        lastTap.current = { key: it.key, at: now };
-      }
+  const urlOf = (id: string) =>
+    cardContext.previews.get(id)?.preview?.sourceUrl;
+
+  const copySelection = (cut: boolean) => {
+    if (!selection.size) return;
+    const clip = copyItems(items, selection);
+    const text = clipText(clip.items, urlOf);
+    clipboard = { clip, text, cut };
+    pasteCount.current = 0;
+    // The internal clipboard still works without system access.
+    void navigator.clipboard?.writeText(text).catch(() => undefined);
+    if (cut) deleteSelection();
+  };
+
+  const paste = (data?: DataTransfer) => {
+    const at = lastPointer.current;
+    const files = data ? [...data.files] : [];
+    if (files.length && fullServer) {
+      void uploadFiles(files, at);
+      return;
     }
-    if (surfaceRef.current?.hasPointerCapture(e.pointerId)) {
-      surfaceRef.current.releasePointerCapture(e.pointerId);
+    const text = data?.getData("text/plain")?.trim() ?? "";
+    if (clipboard && (!data || !text || text === clipboard.text.trim())) {
+      const { clip, cut } = clipboard;
+      // A cut board card moves its board; pasting it again copies it.
+      pasteClip(clip, at, cut);
+      clipboard.cut = false;
+      return;
+    }
+    if (!text) return;
+    if (isUrl(text)) void addLink(text, at);
+    else addCard("note", at, { content: text.slice(0, 20000), edit: false });
+  };
+
+  const duplicateInPlace = (keys: ReadonlySet<string>) => {
+    const { items: copies, keyMap } = cloneClip(copyItems(items, keys), 0, 0);
+    updateItems((prev) => [...prev, ...copies]);
+    copyBoards(copies);
+    return keyMap;
+  };
+
+  const deleteSelection = () => {
+    if (!selection.size) return;
+    const boardsGone = items.filter(
+      (i) => selection.has(i.key) && boardCanvasId(i),
+    );
+    change((prev) => deleteItems(prev, selection));
+    setSelection(new Set());
+    setEditingKey(null);
+    if (boardsGone.length) {
+      // Their boards stay, as top-level canvases.
+      toast({
+        description: t("canvases.board_kept", { count: boardsGone.length }),
+      });
     }
   };
+
+  const patchSelected = (fn: (item: CanvasItem) => CanvasItem) =>
+    change((prev) => prev.map((i) => (selection.has(i.key) ? fn(i) : i)));
+
+  const patchStyle = (style: Record<string, unknown>) =>
+    patchSelected((i) => ({ ...i, style: { ...i.style, ...style } }));
+
+  // ---- Boards ----------------------------------------------------------------
+
+  const selectBoard = async (id: string) => {
+    if (id === boardId || switching) return;
+    setPendingSwitch({ from: boardId, to: id });
+    const saved = await queue.settle();
+    if (!saved) {
+      setPendingSwitch(null);
+      return;
+    }
+    doc.unload();
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("canvas", id);
+    router.replace(`${pathname}?${params.toString()}`);
+  };
+
+  const moveToBoard = async (
+    keys: ReadonlySet<string>,
+    targetCanvasId: string,
+  ) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      // The move works on what's saved: save first.
+      if (!(await queue.settle())) return;
+      const res = await moveMutation.mutateAsync({
+        canvasId: boardId,
+        itemIds: [...keys].map((k) => queue.serverId(k)),
+        targetCanvasId,
+        baseVersion: queue.version(),
+      });
+      await queue.reload();
+      void queryClient.invalidateQueries({
+        queryKey: api.canvases.list.queryKey(),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: api.canvases.get.queryKey({ canvasId: targetCanvasId }),
+      });
+      const target = boards?.find((b) => b.id === targetCanvasId);
+      toast({
+        description: t("canvases.moved_to_board", {
+          count: res.movedIds.length,
+          name: target?.name ?? "",
+        }),
+      });
+    } catch (e) {
+      const conflict =
+        (e as { data?: { code?: string } }).data?.code === "CONFLICT";
+      toast({
+        variant: "destructive",
+        description: conflict
+          ? t("canvases.conflict")
+          : (e as Error).message || t("common.something_went_wrong"),
+      });
+      if (conflict) void queue.checkForChanges();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openItem = (item: CanvasItem) => {
+    const canvasId = boardCanvasId(item);
+    if (canvasId) void selectBoard(canvasId);
+    else if (item.kind === "bookmark" && item.bookmarkId)
+      router.push(`/dashboard/preview/${item.bookmarkId}`);
+    else setEditingKey(item.key);
+  };
+
+  // ---- Commands (toolbar, menu, shortcuts) --------------------------------
+
+  const selected = items.filter((i) => selection.has(i.key));
+  const single = selected.length === 1 ? selected[0] : undefined;
+  const downloadUrl = (() => {
+    const b = single?.bookmarkId ? bookmarkOf(single.bookmarkId) : undefined;
+    return b?.content.type === BookmarkTypes.ASSET
+      ? getAssetUrl(b.content.assetId)
+      : null;
+  })();
+
+  const run = (command: CanvasCommand | ShortcutCommand): boolean => {
+    if (typeof command === "object") {
+      if ("color" in command) {
+        patchSelected((i) =>
+          i.kind === "connector"
+            ? { ...i, data: { ...i.data, color: command.color } }
+            : { ...i, style: { ...i.style, color: command.color } },
+        );
+      } else {
+        const keys = new Set(
+          selected.filter((i) => !i.style?.locked).map((i) => i.key),
+        );
+        if (!keys.size) return true;
+        change(
+          (prev) =>
+            moveItems(
+              prev,
+              new Map(
+                prev.filter((i) => keys.has(i.key)).map((i) => [i.key, i]),
+              ),
+              command.nudge.dx,
+              command.nudge.dy,
+            ),
+          "nudge",
+        );
+      }
+      return true;
+    }
+    switch (command) {
+      case "escape":
+        if (interactions.cancel()) return true;
+        if (menu) setMenu(null);
+        else if (editingKey) setEditingKey(null);
+        else if (selection.size) setSelection(new Set());
+        else return false;
+        return true;
+      case "undo":
+      case "redo": {
+        const next =
+          command === "undo" ? history.undo(items) : history.redo(items);
+        if (next) {
+          updateItems(() => next);
+          setSelection(
+            (s) => new Set([...s].filter((k) => next.some((i) => i.key === k))),
+          );
+          setEditingKey(null);
+        }
+        return true;
+      }
+      case "select_all":
+        select(items.filter((i) => !columnOf(index, i)).map((i) => i.key));
+        return true;
+      case "copy":
+        copySelection(false);
+        return true;
+      case "cut":
+        copySelection(true);
+        return true;
+      case "paste":
+        // From the menu: the internal clipboard, or the system's text.
+        if (clipboard) paste();
+        else
+          void navigator.clipboard
+            ?.readText()
+            .then((text) => {
+              const dt = new DataTransfer();
+              dt.setData("text/plain", text);
+              paste(dt);
+            })
+            .catch(() => undefined);
+        return true;
+      case "duplicate":
+        if (selection.size) pasteClip(copyItems(items, selection), null, false);
+        return true;
+      case "delete":
+        deleteSelection();
+        return true;
+      case "front":
+      case "back":
+      case "forward":
+      case "backward":
+        change((prev) =>
+          moveLayer(
+            prev,
+            selection,
+            command === "front"
+              ? "front"
+              : command === "back"
+                ? "back"
+                : command,
+          ),
+        );
+        return true;
+      case "lock": {
+        const lock = !selected.every((i) => i.style?.locked);
+        patchStyle({ locked: lock });
+        return true;
+      }
+      case "group": {
+        const res = groupIntoColumn(items, selection, "");
+        if (res) {
+          change(() => res.items);
+          select([res.key]);
+        }
+        return true;
+      }
+      case "ungroup":
+        change((prev) => releaseFromColumns(prev, selection));
+        return true;
+      case "open":
+        if (single) openItem(single);
+        return true;
+      case "edit":
+        if (single) {
+          if (single.kind === "bookmark" || single.kind === "board")
+            openItem(single);
+          else setEditingKey(single.key);
+        }
+        return true;
+      case "download":
+        if (downloadUrl) window.open(downloadUrl, "_blank", "noopener");
+        return true;
+      case "straighten":
+        patchSelected((i) =>
+          i.kind === "connector"
+            ? { ...i, data: { ...i.data, curve: null } }
+            : i,
+        );
+        return true;
+      case "new_note":
+        addCard("note", menuAt.current);
+        return true;
+      case "another": {
+        if (
+          !single ||
+          single.kind === "connector" ||
+          single.kind === "bookmark"
+        )
+          return true;
+        const kind = single.kind;
+        const entry = cardBodies[kind];
+        const size = { width: single.width, height: entry.defaultSize.height };
+        const key = addCard(
+          kind === "board" ? "note" : kind,
+          {
+            x: single.x + single.width / 2,
+            y: single.y + single.height + 24 + size.height / 2,
+          },
+          {
+            size,
+            data:
+              kind === "note" ? { longForm: single.data?.longForm } : undefined,
+          },
+        );
+        // Next to it in its column.
+        const col = columnOf(index, single);
+        if (col) {
+          const at = (index.children.get(col.key) ?? []).indexOf(single) + 1;
+          updateItems((prev) =>
+            moveIntoColumn(prev, new Set([key]), col.key, at),
+          );
+        }
+        return true;
+      }
+      case "fit":
+        fitToContent();
+        return true;
+      case "zoom_in":
+        zoomCentered(1.2);
+        return true;
+      case "zoom_out":
+        zoomCentered(1 / 1.2);
+        return true;
+      case "zoom_reset":
+        zoomCentered(1 / view.zoom);
+        return true;
+      case "shortcuts":
+        setShortcutsOpen(true);
+        return true;
+      case "parent":
+        if (crumbs.length > 1) void selectBoard(crumbs[crumbs.length - 2]!.id);
+        return true;
+    }
+    return false;
+  };
+
+  const onSelectionAction = (action: SelectionAction) => {
+    switch (action.type) {
+      case "color":
+        run({ color: action.color });
+        return;
+      case "hide": {
+        const all = selected
+          .filter((i) => i.kind === "bookmark")
+          .every((i) => i.style?.hide?.[action.field]);
+        patchSelected((i) =>
+          i.kind === "bookmark"
+            ? {
+                ...i,
+                style: {
+                  ...i.style,
+                  hide: { ...i.style?.hide, [action.field]: !all },
+                },
+              }
+            : i,
+        );
+        return;
+      }
+      case "line":
+        patchSelected((i) =>
+          i.kind === "connector"
+            ? { ...i, data: { ...i.data, ...action.patch } }
+            : i,
+        );
+        return;
+      case "layer":
+        run(action.move);
+        return;
+      case "rotate":
+        patchSelected((i) =>
+          i.kind === "bookmark"
+            ? {
+                ...i,
+                style: {
+                  ...i.style,
+                  rotation: (((i.style?.rotation ?? 0) + 15 + 180) % 360) - 180,
+                },
+              }
+            : i,
+        );
+        return;
+      case "deselect":
+        setSelection(new Set());
+        return;
+      default:
+        run(action.type);
+    }
+  };
+
+  // ---- Gestures ----------------------------------------------------------------
+
+  const menuAt = useRef<Point | null>(null);
+  const interactions = useCanvasInteractions(surfaceRef, {
+    items,
+    index,
+    view,
+    selection,
+    editingKey,
+    readOnly: busy || !hydrated,
+    setSelection: (keys) => setSelection(keys),
+    setEditing: setEditingKey,
+    updateItems,
+    updateView,
+    record: () => history.record(doc.latest.current.items),
+    setFloating: (keys) => {
+      doc.floating.current = keys;
+    },
+    setOverlay,
+    duplicateInPlace,
+    onDoubleClickCanvas: (p) => addCard("note", p),
+    onDoubleClickItem: openItem,
+    onMoveToBoard: (keys, canvasId) => void moveToBoard(keys, canvasId),
+    onCreateLine: (fromKey, to) => addLine({ itemId: fromKey }, to),
+    onContextMenu: (x, y) => {
+      menuAt.current = clientToWorld(x, y);
+      setMenu({ x, y });
+    },
+    currentCanvasId: boardId,
+  });
+
+  useCanvasShortcuts({
+    enabled: hydrated,
+    run,
+    onPaste: (data) => paste(data),
+    setSpaceHeld: interactions.setSpaceHeld,
+  });
+
+  // The canvas is where library bookmarks are dropped. A drop places the
+  // bookmark (never a new one; the same one can be on many canvases).
+  const dropRef = useRef<(id: string, x: number, y: number) => void>(
+    () => undefined,
+  );
+  dropRef.current = (bookmarkId, x, y) => {
+    const rect = surfaceRef.current!.getBoundingClientRect();
+    // "Add to canvas" drops at the centre: find a free spot there.
+    const centre =
+      Math.abs(x - (rect.left + rect.width / 2)) < 2 &&
+      Math.abs(y - (rect.top + rect.height / 2)) < 2;
+    addBookmark(bookmarkId, centre ? null : clientToWorld(x, y));
+  };
+  const registerTarget = useCanvasDnd((s) => s.registerTarget);
+  const dndOver = useCanvasDnd((s) => !!s.payload && s.overTarget);
+  const dndPointer = useCanvasDnd((s) =>
+    s.payload && s.overTarget ? s.pointer : null,
+  );
+  useEffect(() => {
+    const element = surfaceRef.current;
+    if (!hydrated || !element) return;
+    const target = {
+      element,
+      onDrop: (p: { bookmarkId: string }, x: number, y: number) =>
+        dropRef.current(p.bookmarkId, x, y),
+    };
+    registerTarget(target);
+    return () => {
+      if (useCanvasDnd.getState().target === target) registerTarget(null);
+    };
+  }, [hydrated, registerTarget]);
+  const dndColumnLine = (() => {
+    if (!dndPointer || !surfaceRef.current) return null;
+    const p = clientToWorld(dndPointer.x, dndPointer.y);
+    const col = columnAt(items, p, new Set());
+    if (!col) return null;
+    const slot = columnDropSlot(index, col, p.y, new Set());
+    return { x: col.x + 8, y: slot.lineY, width: col.width - 16 };
+  })();
+
+  // ---- Card callbacks (stable, for memoized cards) ---------------------------
+
+  const onCardChange = useCallback(
+    (key: string, patch: CardPatch) =>
+      change(
+        (prev) =>
+          prev.map((i) =>
+            i.key === key
+              ? {
+                  ...i,
+                  ...(patch.content !== undefined
+                    ? { content: patch.content }
+                    : {}),
+                  ...(patch.data ? { data: patch.data } : {}),
+                  ...(patch.style
+                    ? { style: { ...i.style, ...patch.style } }
+                    : {}),
+                }
+              : i,
+          ),
+        `edit:${key}`,
+      ),
+    [change],
+  );
+  // Notes, to-dos and tables fit their content: they grow as it grows and
+  // shrink back to their default height. Once the user sets a height by hand
+  // (style.fixedHeight) they only grow, so content is never cut off.
+  const onRequestHeight = useCallback(
+    (key: string, h: number) =>
+      updateItems((prev) =>
+        prev.map((i) => {
+          if (i.key !== key || i.kind === "connector") return i;
+          const entry = cardBodies[i.kind];
+          if (!entry.autoHeight) return i;
+          const min = i.style?.fixedHeight
+            ? i.height
+            : entry.defaultSize.height;
+          const height = Math.max(min, Math.ceil(h));
+          return Math.abs(i.height - height) > 1 ? { ...i, height } : i;
+        }),
+      ),
+    [updateItems],
+  );
+  const exitEdit = useCallback(() => setEditingKey(null), []);
+  const onLabelChange = useCallback(
+    (key: string, label: string) =>
+      change(
+        (prev) =>
+          prev.map((i) =>
+            i.key === key ? { ...i, data: { ...connectorData(i), label } } : i,
+          ),
+        `label:${key}`,
+      ),
+    [change],
+  );
 
   // ---- Canvas management ---------------------------------------------------
 
   const refreshBoards = () =>
     queryClient.invalidateQueries({ queryKey: api.canvases.list.queryKey() });
+  const fail = (e: unknown) =>
+    toast({
+      variant: "destructive",
+      description: (e as Error).message || t("common.something_went_wrong"),
+    });
 
-  const createBoard = async (name: string) => {
+  const createCanvas = async (name: string) => {
     try {
       const row = await createMutation.mutateAsync({ name });
       await refreshBoards();
       setCreateOpen(false);
       if (row) await selectBoard(row.id);
     } catch (e) {
-      toast({
-        variant: "destructive",
-        description: (e as Error).message || t("common.something_went_wrong"),
-      });
+      fail(e);
     }
   };
-
-  const renameBoard = async (name: string) => {
+  const renameCanvas = async (name: string) => {
     if (!boardId) return;
     try {
       await renameMutation.mutateAsync({ canvasId: boardId, name });
       await refreshBoards();
+      void crumbsQ.refetch();
       setRenameOpen(false);
     } catch (e) {
-      toast({
-        variant: "destructive",
-        description: (e as Error).message || t("common.something_went_wrong"),
-      });
+      fail(e);
     }
   };
-
-  const deleteBoard = async () => {
+  const duplicateCanvas = async () => {
+    if (!board) return;
+    try {
+      if (!(await queue.settle())) return;
+      const row = await duplicateMutation.mutateAsync({
+        canvasId: board.id,
+        name: t("canvases.copy_name", { name: board.name }).slice(0, 100),
+      });
+      await refreshBoards();
+      await selectBoard(row.id);
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const deleteCanvas = async () => {
     if (!boardId) return;
+    const parent = crumbs.length > 1 ? crumbs[crumbs.length - 2]!.id : null;
     try {
       queue.reset();
       await deleteMutation.mutateAsync({ canvasId: boardId });
       setDeleteOpen(false);
-      setHydratedFor(null);
+      doc.unload();
       await refreshBoards();
-      router.replace(pathname);
+      router.replace(parent ? `${pathname}?canvas=${parent}` : pathname);
     } catch (e) {
-      toast({
-        variant: "destructive",
-        description: (e as Error).message || t("common.something_went_wrong"),
-      });
+      fail(e);
     }
   };
-
-  const onCanvas = useMemo(() => new Set(bookmarkIds), [bookmarkIds]);
 
   const nameDialogs = (
     <>
@@ -681,7 +1176,7 @@ export default function CanvasWorkspace() {
         title={t("canvases.new_canvas")}
         submitLabel={t("actions.create")}
         pending={createMutation.isPending}
-        onSubmit={createBoard}
+        onSubmit={createCanvas}
       />
       <CanvasNameDialog
         open={renameOpen}
@@ -690,16 +1185,28 @@ export default function CanvasWorkspace() {
         submitLabel={t("actions.save")}
         initialName={board?.name}
         pending={renameMutation.isPending}
-        onSubmit={renameBoard}
+        onSubmit={renameCanvas}
+      />
+      <CanvasNameDialog
+        open={!!boardDialog}
+        onOpenChange={(open) => !open && setBoardDialog(null)}
+        title={t("canvases.new_board")}
+        submitLabel={t("actions.create")}
+        initialName={t("canvases.untitled_board")}
+        pending={createMutation.isPending}
+        onSubmit={(name) => createBoardCard(name, boardDialog?.at ?? null)}
       />
     </>
   );
 
   // ---- Render --------------------------------------------------------------
 
+  const pageHeight =
+    "h-[calc(100dvh-10rem)] min-h-[360px] sm:h-[calc(100dvh-6.5rem-2px)]";
+
   if (boardsQ.isSuccess && !boards?.length) {
     return (
-      <div className="flex h-[calc(100dvh-10rem)] min-h-[360px] items-center justify-center sm:h-[calc(100dvh-6.5rem-2px)]">
+      <div className={cn("flex items-center justify-center", pageHeight)}>
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -722,6 +1229,7 @@ export default function CanvasWorkspace() {
     );
   }
 
+  const status = doc.status;
   const statusLabel =
     status === "saving"
       ? t("canvases.saving")
@@ -730,256 +1238,264 @@ export default function CanvasWorkspace() {
         : status === "error"
           ? t("canvases.save_failed")
           : status === "conflict"
-            ? recovered
+            ? doc.recovered
               ? t("canvases.recovered_changes")
               : t("canvases.conflict")
             : "";
 
+  const lines = items.filter((i) => i.kind === "connector");
+  const cards = renderOrder(items, index);
+  const lineHandleKey =
+    single && single.kind !== "connector" && !editingKey ? single.key : null;
+
   return (
-    <div className="flex h-[calc(100dvh-10rem)] min-h-[360px] flex-col gap-3 sm:h-[calc(100dvh-6.5rem-2px)]">
-      <header className="flex flex-wrap items-center gap-2">
-        <Select
-          value={boardId}
-          onValueChange={(id) => void selectBoard(id)}
-          disabled={switching}
+    <div className={cn("flex min-w-0 flex-col gap-3", pageHeight)}>
+      <CanvasHeader
+        roots={roots}
+        rootId={rootId}
+        crumbs={crumbs.slice(1)}
+        boardId={boardId}
+        switching={switching}
+        dropCrumbId={overlay.dropCrumbId}
+        status={status}
+        statusLabel={statusLabel}
+        resolving={doc.resolving}
+        onSelect={(id) => void selectBoard(id)}
+        onRename={() => setRenameOpen(true)}
+        onDuplicate={() => void duplicateCanvas()}
+        onDelete={() => setDeleteOpen(true)}
+        onCreate={() => setCreateOpen(true)}
+        onRetry={() => void queue.flush()}
+        onResolve={(action) => void doc.resolveConflict(action)}
+        onShortcuts={() => setShortcutsOpen(true)}
+      />
+
+      <div className="flex min-h-0 min-w-0 flex-1">
+        <div
+          ref={surfaceRef}
+          className={cn(
+            "relative min-w-0 flex-1 touch-none select-none overflow-hidden rounded-xl border bg-muted/40",
+            "motion-safe:transition-[box-shadow] motion-safe:duration-150",
+            interactions.spaceHeld && "cursor-grab",
+            dndOver &&
+              "ring-2 ring-primary ring-offset-2 ring-offset-background",
+          )}
+          {...interactions.handlers}
+          onPointerMove={(e) => {
+            if (surfaceRef.current)
+              lastPointer.current = clientToWorld(e.clientX, e.clientY);
+            interactions.handlers.onPointerMove(e);
+          }}
+          onPointerLeave={() => {
+            lastPointer.current = null;
+          }}
         >
-          <SelectTrigger
-            aria-label={t("canvases.canvas")}
-            className="h-9 w-auto min-w-40 max-w-[16rem] border-none bg-transparent px-2 text-lg font-semibold shadow-none hover:bg-accent focus:ring-0"
+          <div
+            className="pointer-events-none absolute inset-0 opacity-50"
+            style={{
+              backgroundImage:
+                "radial-gradient(hsl(var(--muted-foreground) / 0.5) 1px, transparent 1px)",
+              backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`,
+              backgroundPosition: `${view.x}px ${view.y}px`,
+            }}
+          />
+
+          {hydrated && (
+            <CanvasCardContext.Provider value={cardContext}>
+              <div
+                className="absolute left-0 top-0 origin-top-left"
+                style={{
+                  transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
+                }}
+              >
+                <CanvasConnectorLayer
+                  lines={lines}
+                  index={index}
+                  selected={selection}
+                  editingKey={editingKey}
+                  zoom={view.zoom}
+                  preview={overlay.connect}
+                  onLabelChange={onLabelChange}
+                  onExitEdit={exitEdit}
+                />
+                {cards.map((item) => (
+                  <CanvasItemView
+                    key={item.key}
+                    item={item}
+                    selected={selection.has(item.key)}
+                    editing={editingKey === item.key}
+                    lifted={overlay.lifted.has(item.key)}
+                    dropTarget={
+                      overlay.dropBoardKey === item.key ||
+                      overlay.connect?.targetKey === item.key
+                    }
+                    inColumn={!!columnOf(index, item)}
+                    showLineHandle={lineHandleKey === item.key}
+                    childCount={
+                      item.kind === "column"
+                        ? (index.children.get(item.key)?.length ?? 0)
+                        : undefined
+                    }
+                    zoom={view.zoom}
+                    readOnly={busy}
+                    onChange={onCardChange}
+                    onExitEdit={exitEdit}
+                    onRequestHeight={onRequestHeight}
+                  />
+                ))}
+                {(overlay.dropLine ?? dndColumnLine) && (
+                  <div
+                    className="pointer-events-none absolute rounded-full bg-primary"
+                    style={{
+                      left: (overlay.dropLine ?? dndColumnLine)!.x,
+                      top:
+                        (overlay.dropLine ?? dndColumnLine)!.y -
+                        1.5 / view.zoom,
+                      width: (overlay.dropLine ?? dndColumnLine)!.width,
+                      height: 3 / view.zoom,
+                    }}
+                  />
+                )}
+                {overlay.marquee && (
+                  <div
+                    className="pointer-events-none absolute rounded-sm border border-primary bg-primary/10"
+                    style={{
+                      left: overlay.marquee.x,
+                      top: overlay.marquee.y,
+                      width: overlay.marquee.width,
+                      height: overlay.marquee.height,
+                      borderWidth: 1 / view.zoom,
+                    }}
+                  />
+                )}
+              </div>
+            </CanvasCardContext.Provider>
+          )}
+
+          {hydrated && items.length === 0 && (
+            <p className="pointer-events-none absolute inset-x-0 top-1/2 mx-auto max-w-sm -translate-y-1/2 px-6 text-center text-sm text-muted-foreground">
+              {t("canvases.empty_canvas_hint")}
+            </p>
+          )}
+          {doc.boardQ.isError && (
+            <p className="absolute inset-x-0 top-1/2 text-center text-sm text-destructive">
+              {doc.boardQ.error.message}
+            </p>
+          )}
+          {dndOver && (
+            <div className="pointer-events-none absolute inset-x-0 top-3 z-20 mx-auto w-fit rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground shadow motion-safe:animate-in motion-safe:fade-in">
+              {t("canvases.drop_to_place")}
+            </div>
+          )}
+
+          <CanvasToolbar
+            tools={tools}
+            disabled={!hydrated || busy}
+            selection={selected}
+            onCreate={createTool}
+            onAction={onSelectionAction}
+            isOverCanvas={(x, y) => {
+              const r = surfaceRef.current?.getBoundingClientRect();
+              const el = document.elementFromPoint(x, y);
+              return (
+                !!r &&
+                x >= r.left &&
+                x <= r.right &&
+                y >= r.top &&
+                y <= r.bottom &&
+                !el?.closest("[data-canvas-ui]")
+              );
+            }}
+          />
+
+          <div
+            data-canvas-ui
+            className="absolute right-2 top-2 z-10 flex items-center gap-1 rounded-full border bg-background/90 p-1 shadow-lg backdrop-blur sm:bottom-4 sm:right-4 sm:top-auto"
           >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {(boards ?? []).map((b) => (
-              <SelectItem key={b.id} value={b.id}>
-                {b.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
               size="icon"
-              className="size-8"
-              aria-label={t("actions.more_options")}
-              disabled={!boardId}
+              className="size-8 rounded-full"
+              aria-label={t("canvases.zoom_out")}
+              title={t("canvases.zoom_out")}
+              onClick={() => zoomCentered(1 / 1.2)}
             >
-              <MoreHorizontal className="size-4" />
+              <ZoomOut className="size-4" />
             </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            <DropdownMenuItem onSelect={() => setRenameOpen(true)}>
-              <Pencil className="mr-2 size-4" />
-              {t("actions.rename")}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              className="text-destructive focus:text-destructive"
-              onSelect={() => setDeleteOpen(true)}
+            <button
+              type="button"
+              className="w-12 text-center text-xs tabular-nums text-muted-foreground hover:text-foreground"
+              title={t("canvases.fit_to_content")}
+              onClick={fitToContent}
             >
-              <Trash2 className="mr-2 size-4" />
-              {t("actions.delete")}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <span
-          className={
-            status === "error" || status === "conflict"
-              ? "text-xs text-destructive"
-              : "text-xs text-muted-foreground"
-          }
-          aria-live="polite"
-        >
-          {statusLabel}
-        </span>
-        {status === "error" && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 px-2 text-xs"
-            onClick={() => void flush()}
-          >
-            {t("canvases.retry_save")}
-          </Button>
-        )}
-        {status === "conflict" && (
-          <>
+              {Math.round(view.zoom * 100)}%
+            </button>
             <Button
-              variant="outline"
-              size="sm"
-              className="h-7 px-2 text-xs"
-              disabled={resolving}
-              onClick={() => void resolveConflict("reload")}
+              variant="ghost"
+              size="icon"
+              className="size-8 rounded-full"
+              aria-label={t("canvases.zoom_in")}
+              title={t("canvases.zoom_in")}
+              onClick={() => zoomCentered(1.2)}
             >
-              {t("canvases.reload")}
+              <ZoomIn className="size-4" />
             </Button>
             <Button
               variant="ghost"
-              size="sm"
-              className="h-7 px-2 text-xs"
-              disabled={resolving}
-              onClick={() => void resolveConflict("keepMine")}
+              size="icon"
+              className="hidden size-8 rounded-full sm:inline-flex"
+              aria-label={t("canvases.fit_to_content")}
+              title={t("canvases.fit_to_content")}
+              onClick={fitToContent}
             >
-              {t("canvases.keep_mine")}
+              <Maximize className="size-4" />
             </Button>
-          </>
-        )}
-        <Button
-          variant="outline"
-          size="sm"
-          className="ml-auto"
-          onClick={() => setCreateOpen(true)}
-        >
-          <Plus className="mr-1 size-4" />
-          {t("canvases.new_canvas")}
-        </Button>
-      </header>
-
-      <div
-        ref={surfaceRef}
-        className="relative flex-1 touch-none select-none overflow-hidden rounded-xl border bg-muted/40"
-        onPointerDown={onSurfacePointerDown}
-        onPointerMove={onSurfacePointerMove}
-        onPointerUp={endInteraction}
-        onPointerCancel={endInteraction}
-        onLostPointerCapture={() => {
-          interaction.current = null;
-        }}
-      >
-        <div
-          className="pointer-events-none absolute inset-0 opacity-50"
-          style={{
-            backgroundImage:
-              "radial-gradient(hsl(var(--muted-foreground) / 0.5) 1px, transparent 1px)",
-            backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`,
-            backgroundPosition: `${view.x}px ${view.y}px`,
-          }}
-        />
-
-        {hydrated && (
-          <div
-            className="absolute left-0 top-0 origin-top-left"
-            style={{
-              transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
-            }}
-          >
-            {items.map((item) => {
-              const p = item.bookmarkId
-                ? previews.get(item.bookmarkId)
-                : undefined;
-              return (
-                <CanvasItemView
-                  key={item.key}
-                  item={item}
-                  selected={selectedKey === item.key}
-                  autoFocus={focusKey === item.key}
-                  preview={p?.preview}
-                  previewMissing={!!p?.missing}
-                  onPointerAction={(e, action) =>
-                    startItemAction(e, item, action)
-                  }
-                  onContentChange={(content) =>
-                    updateItems((prev) =>
-                      prev.map((i) =>
-                        i.key === item.key ? { ...i, content } : i,
-                      ),
-                    )
-                  }
-                  onRemove={() => removeItem(item.key)}
-                />
-              );
-            })}
           </div>
-        )}
-
-        {hydrated && items.length === 0 && (
-          <p className="pointer-events-none absolute inset-x-0 top-1/2 mx-auto max-w-sm -translate-y-1/2 px-6 text-center text-sm text-muted-foreground">
-            {t("canvases.empty_canvas_hint")}
-          </p>
-        )}
-
-        {boardQ.isError && (
-          <p className="absolute inset-x-0 top-1/2 text-center text-sm text-destructive">
-            {boardQ.error.message}
-          </p>
-        )}
-
-        <div
-          data-canvas-ui
-          className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-full border bg-background/90 p-1 shadow-lg backdrop-blur"
-        >
-          <Button
-            variant="ghost"
-            size="sm"
-            className="rounded-full"
-            disabled={!hydrated}
-            onClick={() => setPickerOpen(true)}
-            title={t("canvases.add_reference")}
-          >
-            <Plus className="size-4 sm:mr-1" />
-            <span className="hidden sm:inline">
-              {t("canvases.add_reference")}
-            </span>
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="rounded-full"
-            disabled={!hydrated}
-            onClick={addNote}
-            title={t("canvases.add_note")}
-          >
-            <StickyNote className="size-4 sm:mr-1" />
-            <span className="hidden sm:inline">{t("canvases.add_note")}</span>
-          </Button>
-          <div className="mx-1 h-5 w-px bg-border" />
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8 rounded-full"
-            aria-label={t("canvases.zoom_out")}
-            title={t("canvases.zoom_out")}
-            onClick={() => zoomCentered(1 / 1.2)}
-          >
-            <ZoomOut className="size-4" />
-          </Button>
-          <button
-            type="button"
-            className="w-12 text-center text-xs tabular-nums text-muted-foreground hover:text-foreground"
-            title={t("canvases.fit_to_content")}
-            onClick={fitToContent}
-          >
-            {Math.round(view.zoom * 100)}%
-          </button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8 rounded-full"
-            aria-label={t("canvases.zoom_in")}
-            title={t("canvases.zoom_in")}
-            onClick={() => zoomCentered(1.2)}
-          >
-            <ZoomIn className="size-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8 rounded-full"
-            aria-label={t("canvases.fit_to_content")}
-            title={t("canvases.fit_to_content")}
-            onClick={fitToContent}
-          >
-            <Maximize className="size-4" />
-          </Button>
+          {busy && (
+            <div className="absolute inset-0 z-30 cursor-wait bg-background/30" />
+          )}
         </div>
+
+        <BookmarkLibraryPanel onCanvasBookmarkIds={onCanvas} />
       </div>
 
+      <input
+        ref={uploadRef}
+        type="file"
+        accept="image/*,application/pdf"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = "";
+          if (files.length) void uploadFiles(files, uploadAt.current);
+        }}
+      />
+      <CanvasContextMenu
+        at={menu}
+        selection={selected}
+        canPaste={
+          !!clipboard || typeof navigator.clipboard?.readText === "function"
+        }
+        downloadable={!!downloadUrl}
+        onClose={() => setMenu(null)}
+        onCommand={(command) => {
+          setMenu(null);
+          run(command);
+        }}
+      />
       <BookmarkPickerDialog
-        open={pickerOpen}
-        onOpenChange={setPickerOpen}
-        onPick={addBookmark}
+        open={picker.open}
+        onOpenChange={(open) => setPicker((p) => ({ ...p, open }))}
+        onPick={(id) => {
+          addBookmark(id, picker.at);
+          setPicker({ open: false, at: null });
+        }}
         onCanvas={onCanvas}
+      />
+      <CanvasShortcutsSheet
+        open={shortcutsOpen}
+        onOpenChange={setShortcutsOpen}
       />
       {nameDialogs}
       <ActionConfirmingDialog
@@ -993,7 +1509,7 @@ export default function CanvasWorkspace() {
           <ActionButton
             variant="destructive"
             loading={deleteMutation.isPending}
-            onClick={deleteBoard}
+            onClick={deleteCanvas}
           >
             {t("actions.delete")}
           </ActionButton>

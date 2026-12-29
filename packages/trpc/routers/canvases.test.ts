@@ -475,4 +475,460 @@ describe("Canvases Routes", () => {
       ]);
     });
   });
+
+  describe("workspace items", () => {
+    const column = (title: string, extra = {}) => ({
+      bookmarkId: null,
+      kind: "column" as const,
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 400,
+      content: title,
+      ...extra,
+    });
+
+    test<CustomTestContext>("style, data and column membership round-trip, with client ids", async ({
+      apiCallers,
+    }) => {
+      const api = apiCallers[0];
+      const c = await api.canvases.create({ name: "Rich" });
+      const res = await api.canvases.save({
+        canvasId: c!.id,
+        items: [
+          column("Ideas", { id: "client-col" }),
+          {
+            ...note("in column"),
+            id: "client-note",
+            parentItemId: "client-col",
+            style: { color: "blue", locked: true },
+            data: { doc: { root: {} }, longForm: false },
+          },
+          {
+            ...note("todo"),
+            kind: "todo" as const,
+            id: "client-todo",
+            data: { items: [{ id: "t1", text: "Buy", done: false }] },
+          },
+          {
+            ...note(""),
+            kind: "connector" as const,
+            width: 0,
+            height: 10,
+            data: {
+              from: { itemId: "client-note" },
+              to: { itemId: "client-todo", anchor: { x: 1, y: 0.5 } },
+              label: "next",
+            },
+          },
+        ],
+      });
+      const [colId, noteId, todoId, lineId] = res.itemIds;
+      expect(colId).not.toBe("client-col");
+      const got = await api.canvases.get({ canvasId: c!.id });
+      const byId = new Map(got.items.map((i) => [i.id, i]));
+      expect(byId.get(noteId!)).toMatchObject({
+        parentItemId: colId,
+        style: { color: "blue", locked: true },
+        data: { longForm: false },
+      });
+      expect(byId.get(todoId!)!.data).toEqual({
+        items: [{ id: "t1", text: "Buy", done: false }],
+      });
+      expect(byId.get(lineId!)!.data).toMatchObject({
+        from: { itemId: noteId },
+        to: { itemId: todoId, anchor: { x: 1, y: 0.5 } },
+        label: "next",
+      });
+    });
+
+    test<CustomTestContext>("older clients keep style, data and column membership", async ({
+      apiCallers,
+    }) => {
+      const api = apiCallers[0];
+      const c = await api.canvases.create({ name: "Compat" });
+      const { itemIds } = await api.canvases.save({
+        canvasId: c!.id,
+        items: [
+          column("Col", { id: "col" }),
+          {
+            ...note("styled"),
+            id: "n",
+            parentItemId: "col",
+            style: { color: "pink" },
+            data: { doc: { root: { children: [] } } },
+          },
+        ],
+      });
+      // An old client only knows id/bookmarkId/kind/geometry/content; it moves
+      // the note and adds one of its own.
+      const old = await api.canvases.save({
+        canvasId: c!.id,
+        items: [
+          { ...column("Col"), id: itemIds[0] },
+          { ...note("styled, moved", 500, 500), id: itemIds[1] },
+          note("from old client"),
+        ],
+        baseVersion: 1,
+      });
+      expect(old.itemIds.slice(0, 2)).toEqual(itemIds);
+      const got = await api.canvases.get({ canvasId: c!.id });
+      expect(got.items[1]).toMatchObject({
+        id: itemIds[1],
+        x: 500,
+        content: "styled, moved",
+        parentItemId: itemIds[0],
+        style: { color: "pink" },
+        data: { doc: { root: { children: [] } } },
+      });
+      expect(got.items[2]).toMatchObject({
+        style: {},
+        data: {},
+        parentItemId: null,
+      });
+
+      // Deleting the column (old client) drops the membership; deleting a
+      // line's card detaches the line where the card was.
+      const withLine = await api.canvases.save({
+        canvasId: c!.id,
+        items: [
+          { ...note("a", 100, 100), id: itemIds[1] },
+          {
+            ...note(""),
+            kind: "connector" as const,
+            data: {
+              from: { itemId: itemIds[1] },
+              to: { point: { x: 0, y: 0 } },
+            },
+          },
+        ],
+      });
+      expect(
+        (await api.canvases.get({ canvasId: c!.id })).items[0]!.parentItemId,
+      ).toBeNull();
+      await api.canvases.save({
+        canvasId: c!.id,
+        items: [
+          { ...note(""), kind: "connector" as const, id: withLine.itemIds[1] },
+        ],
+      });
+      const line = (await api.canvases.get({ canvasId: c!.id })).items[0]!;
+      expect(line.data).toEqual({
+        from: { point: { x: 220, y: 190 } },
+        to: { point: { x: 0, y: 0 } },
+      });
+    });
+
+    test<CustomTestContext>("rejects invalid payloads", async ({
+      apiCallers,
+    }) => {
+      const api = apiCallers[0];
+      const c = await api.canvases.create({ name: "Invalid" });
+      const bad = [
+        { ...note(""), kind: "todo" as const, data: { items: "nope" } },
+        { ...note(""), kind: "connector" as const, data: { from: {}, to: {} } },
+        { ...note(""), kind: "board" as const, data: {} },
+        { ...note(""), kind: "nope" },
+        { ...note(""), data: { blob: "x".repeat(768_001) } },
+        { ...note(""), style: { caption: "x".repeat(2001) } },
+        { ...note(""), width: 5 },
+      ];
+      for (const item of bad) {
+        await expect(
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          api.canvases.save({ canvasId: c!.id, items: [item as any] }),
+        ).rejects.toThrow();
+      }
+      expect((await api.canvases.get({ canvasId: c!.id })).canvas.version).toBe(
+        0,
+      );
+      // Rich text and sketches can be large.
+      await api.canvases.save({
+        canvasId: c!.id,
+        items: [{ ...note(""), data: { blob: "x".repeat(600_000) } }],
+      });
+    });
+
+    test<CustomTestContext>("other users' items and canvases are out of reach", async ({
+      apiCallers,
+    }) => {
+      const [owner, other] = apiCallers;
+      const mine = await owner.canvases.create({ name: "Mine" });
+      const { itemIds } = await owner.canvases.save({
+        canvasId: mine!.id,
+        items: [note("private")],
+      });
+      const theirs = await other!.canvases.create({ name: "Theirs" });
+      // A line or column membership naming someone else's item is dropped.
+      const res = await other!.canvases.save({
+        canvasId: theirs!.id,
+        items: [
+          { ...note("x"), parentItemId: itemIds[0] },
+          {
+            ...note(""),
+            kind: "connector" as const,
+            data: {
+              from: { itemId: itemIds[0] },
+              to: { point: { x: 1, y: 1 } },
+            },
+          },
+        ],
+      });
+      const got = await other!.canvases.get({ canvasId: theirs!.id });
+      expect(got.items[0]!.parentItemId).toBeNull();
+      expect((got.items[1]!.data as { from: unknown }).from).toEqual({
+        point: { x: 10, y: 20 },
+      });
+      expect(res.itemIds).toHaveLength(2);
+      // Board cards can't show someone else's canvas.
+      await expect(
+        other!.canvases.save({
+          canvasId: theirs!.id,
+          items: [
+            {
+              ...note(""),
+              kind: "board" as const,
+              data: { canvasId: mine!.id },
+            },
+          ],
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(
+        other!.canvases.create({ name: "Sneaky", parentCanvasId: mine!.id }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(
+        other!.canvases.breadcrumbs({ canvasId: mine!.id }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(
+        other!.canvases.duplicate({ canvasId: mine!.id }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(
+        other!.canvases.moveItemsToBoard({
+          canvasId: theirs!.id,
+          itemIds: res.itemIds,
+          targetCanvasId: mine!.id,
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(
+        other!.canvases.moveItemsToBoard({
+          canvasId: mine!.id,
+          itemIds,
+          targetCanvasId: theirs!.id,
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(
+        (await owner.canvases.get({ canvasId: mine!.id })).items,
+      ).toHaveLength(1);
+    });
+  });
+
+  describe("nested boards", () => {
+    const boardCard = (canvasId: string, extra = {}) => ({
+      bookmarkId: null,
+      kind: "board" as const,
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 160,
+      content: "",
+      data: { canvasId },
+      ...extra,
+    });
+
+    test<CustomTestContext>("board cards nest boards; breadcrumbs; removing the card keeps the board", async ({
+      apiCallers,
+    }) => {
+      const api = apiCallers[0];
+      const root = await api.canvases.create({ name: "Root" });
+      const child = await api.canvases.create({
+        name: "Child",
+        parentCanvasId: root!.id,
+      });
+      const grandchild = await api.canvases.create({ name: "Grandchild" });
+      await api.canvases.save({
+        canvasId: root!.id,
+        items: [boardCard(child!.id)],
+      });
+      await api.canvases.save({
+        canvasId: child!.id,
+        items: [boardCard(grandchild!.id), note("x")],
+      });
+      expect(
+        (await api.canvases.breadcrumbs({ canvasId: grandchild!.id })).map(
+          (c) => c.name,
+        ),
+      ).toEqual(["Root", "Child", "Grandchild"]);
+      const list = await api.canvases.list();
+      expect(list.find((c) => c.id === child!.id)).toMatchObject({
+        parentCanvasId: root!.id,
+        itemCount: 2,
+      });
+      expect(list.filter((c) => !c.parentCanvasId).map((c) => c.name)).toEqual([
+        "Root",
+      ]);
+
+      // No cycles.
+      await expect(
+        api.canvases.save({
+          canvasId: grandchild!.id,
+          items: [boardCard(root!.id)],
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(
+        api.canvases.save({ canvasId: root!.id, items: [boardCard(root!.id)] }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      // Removing the card makes the board top-level, not gone.
+      await api.canvases.save({ canvasId: child!.id, items: [note("x")] });
+      const after = await api.canvases.get({ canvasId: grandchild!.id });
+      expect(after.canvas.parentCanvasId).toBeNull();
+    });
+
+    test<CustomTestContext>("deleting a board keeps its boards and removes its cards", async ({
+      apiCallers,
+    }) => {
+      const api = apiCallers[0];
+      const root = await api.canvases.create({ name: "Root" });
+      const child = await api.canvases.create({ name: "Child" });
+      const inner = await api.canvases.create({ name: "Inner" });
+      await api.canvases.save({
+        canvasId: root!.id,
+        items: [note("stay"), boardCard(child!.id)],
+      });
+      await api.canvases.save({
+        canvasId: child!.id,
+        items: [boardCard(inner!.id)],
+      });
+      const before = (await api.canvases.get({ canvasId: root!.id })).canvas
+        .version;
+      await api.canvases.delete({ canvasId: child!.id });
+      const rootNow = await api.canvases.get({ canvasId: root!.id });
+      expect(rootNow.items.map((i) => i.content)).toEqual(["stay"]);
+      expect(rootNow.canvas.version).toBe(before + 1);
+      const innerNow = await api.canvases.get({ canvasId: inner!.id });
+      expect(innerNow.canvas.parentCanvasId).toBeNull();
+    });
+
+    test<CustomTestContext>("moveItemsToBoard keeps ids, takes columns' cards and lines along", async ({
+      apiCallers,
+    }) => {
+      const api = apiCallers[0];
+      const src = await api.canvases.create({ name: "Src" });
+      const dst = await api.canvases.create({ name: "Dst" });
+      const inner = await api.canvases.create({ name: "Inner" });
+      await api.canvases.saveViewport({
+        canvasId: dst!.id,
+        viewportX: -200,
+        viewportY: -100,
+        zoom: 2,
+      });
+      await api.canvases.save({ canvasId: dst!.id, items: [note("already")] });
+      const saved = await api.canvases.save({
+        canvasId: src!.id,
+        items: [
+          { ...note("col", 100, 100), kind: "column" as const, id: "col" },
+          { ...note("in col", 110, 150), id: "a", parentItemId: "col" },
+          { ...note("stays", 600, 600), id: "b" },
+          {
+            ...note(""),
+            kind: "connector" as const,
+            id: "l1",
+            data: { from: { itemId: "a" }, to: { itemId: "col" } },
+          },
+          {
+            ...note(""),
+            kind: "connector" as const,
+            id: "l2",
+            data: { from: { itemId: "a" }, to: { itemId: "b" } },
+          },
+          boardCard(inner!.id, { id: "board", x: 1000, y: 100 }),
+        ],
+      });
+      const [colId, aId, bId, l1Id, l2Id, boardId] = saved.itemIds;
+
+      // Stale versions are rejected.
+      await expect(
+        api.canvases.moveItemsToBoard({
+          canvasId: src!.id,
+          itemIds: [colId!],
+          targetCanvasId: dst!.id,
+          baseVersion: 0,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+
+      const res = await api.canvases.moveItemsToBoard({
+        canvasId: src!.id,
+        itemIds: [colId!, boardId!],
+        targetCanvasId: dst!.id,
+        baseVersion: saved.version,
+      });
+      expect(res.movedIds.sort()).toEqual([colId, aId, l1Id, boardId].sort());
+      const srcNow = await api.canvases.get({ canvasId: src!.id });
+      expect(srcNow.canvas.version).toBe(saved.version + 1);
+      expect(srcNow.items.map((i) => i.id)).toEqual([bId, l2Id]);
+      expect(srcNow.items[1]!.data).toEqual({
+        from: { point: { x: 230, y: 240 } },
+        to: { itemId: bId },
+      });
+      const dstNow = await api.canvases.get({ canvasId: dst!.id });
+      expect(dstNow.items.map((i) => i.content)[0]).toBe("already");
+      const col = dstNow.items.find((i) => i.id === colId)!;
+      // Top left of the target's viewport (100,50) plus a margin.
+      expect([col.x, col.y]).toEqual([140, 90]);
+      expect(dstNow.items.find((i) => i.id === aId)).toMatchObject({
+        parentItemId: colId,
+        x: 150,
+        y: 140,
+      });
+      expect(
+        (await api.canvases.get({ canvasId: inner!.id })).canvas.parentCanvasId,
+      ).toBe(dst!.id);
+    });
+
+    test<CustomTestContext>("duplicate deep-copies boards", async ({
+      apiCallers,
+    }) => {
+      const api = apiCallers[0];
+      const bookmarkId = await createBookmark(api);
+      const root = await api.canvases.create({ name: "Root" });
+      const child = await api.canvases.create({ name: "Child" });
+      await api.canvases.save({
+        canvasId: child!.id,
+        items: [ref(bookmarkId)],
+      });
+      await api.canvases.save({
+        canvasId: root!.id,
+        items: [
+          { ...note("n"), id: "n" },
+          boardCard(child!.id, { id: "b" }),
+          {
+            ...note(""),
+            kind: "connector" as const,
+            data: { from: { itemId: "n" }, to: { itemId: "b" } },
+          },
+        ],
+      });
+      const copy = await api.canvases.duplicate({
+        canvasId: root!.id,
+        name: "Root copy",
+      });
+      expect(copy).toMatchObject({ name: "Root copy", parentCanvasId: null });
+      const got = await api.canvases.get({ canvasId: copy.id });
+      const [n, b, line] = got.items;
+      const childCopyId = (b!.data as { canvasId: string }).canvasId;
+      expect(childCopyId).not.toBe(child!.id);
+      expect(line!.data).toEqual({
+        from: { itemId: n!.id },
+        to: { itemId: b!.id },
+      });
+      const childCopy = await api.canvases.get({ canvasId: childCopyId });
+      expect(childCopy.canvas.parentCanvasId).toBe(copy.id);
+      expect(childCopy.items[0]!.bookmarkId).toBe(bookmarkId);
+      // The original is untouched.
+      expect(
+        (await api.canvases.get({ canvasId: child!.id })).canvas.parentCanvasId,
+      ).toBe(root!.id);
+      expect((await api.canvases.list()).length).toBe(4);
+    });
+  });
 });

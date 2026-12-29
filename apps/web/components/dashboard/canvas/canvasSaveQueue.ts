@@ -1,4 +1,5 @@
-import type { CanvasItem } from "./CanvasItemView";
+import type { CanvasItem } from "./canvasTypes";
+import { mapItemRefs } from "./canvasTypes";
 
 export interface CanvasView {
   x: number;
@@ -53,23 +54,40 @@ export function isConflictError(e: unknown) {
   return (e as { data?: { code?: unknown } } | null)?.data?.code === "CONFLICT";
 }
 
+/**
+ * An item's style, data and references, with references written as positions
+ * in its list so that lists with different ids compare equal.
+ */
+function comparable(items: CanvasItem[]) {
+  const index = new Map(items.map((item, i) => [item.key, `#${i}`]));
+  return items.map((item) => {
+    const mapped = mapItemRefs(item, (key) => index.get(key) ?? `?${key}`);
+    return JSON.stringify([
+      mapped.parentItemId ?? null,
+      mapped.style ?? {},
+      mapped.data ?? {},
+    ]);
+  });
+}
+
 /** Same content and stacking order, whatever the ids. */
 export function sameItems(a: CanvasItem[], b: CanvasItem[]) {
-  return (
-    a.length === b.length &&
-    a.every((item, i) => {
-      const other = b[i]!;
-      return (
-        item.bookmarkId === other.bookmarkId &&
-        item.kind === other.kind &&
-        item.x === other.x &&
-        item.y === other.y &&
-        item.width === other.width &&
-        item.height === other.height &&
-        item.content === other.content
-      );
-    })
-  );
+  if (a.length !== b.length) return false;
+  const ca = comparable(a);
+  const cb = comparable(b);
+  return a.every((item, i) => {
+    const other = b[i]!;
+    return (
+      ca[i] === cb[i] &&
+      item.bookmarkId === other.bookmarkId &&
+      item.kind === other.kind &&
+      item.x === other.x &&
+      item.y === other.y &&
+      item.width === other.width &&
+      item.height === other.height &&
+      item.content === other.content
+    );
+  });
 }
 
 /**
@@ -227,10 +245,17 @@ export function createCanvasSaveQueue(
         // may have just returned them.
         const payload: CanvasItemsSaveInput = {
           canvasId,
-          items: items.map(({ key, ...item }) => ({
-            ...item,
-            id: serverIds.get(key) ?? key,
-          })),
+          items: items.map((item) => {
+            // References use keys too: send the server's ids.
+            const { key, ...rest } = mapItemRefs(item, (k) => serverIds.get(k));
+            return {
+              ...rest,
+              id: serverIds.get(key) ?? key,
+              parentItemId: rest.parentItemId ?? null,
+              style: rest.style ?? {},
+              data: rest.data ?? {},
+            };
+          }),
           ...(version === undefined ? {} : { baseVersion: version }),
         };
         try {
@@ -297,6 +322,10 @@ export function createCanvasSaveQueue(
     isDirty,
     hasUnsavedItems,
     isConflict: () => conflict,
+    /** The version the local items are based on. */
+    version: () => version,
+    /** The server id of an item, once it has one. */
+    serverId: (key: string) => serverIds.get(key) ?? key,
     /**
      * Start over for a freshly loaded canvas (or none, after deleting one).
      * Restored local edits (a draft) are pending again: saved normally if

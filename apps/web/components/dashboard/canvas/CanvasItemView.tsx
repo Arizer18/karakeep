@@ -1,200 +1,201 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import Link from "next/link";
+import { memo } from "react";
 import { useTranslation } from "@/lib/i18n/client";
 import { cn } from "@/lib/utils";
-import { ExternalLink, GripHorizontal, Maximize2, X } from "lucide-react";
+import { Lock } from "lucide-react";
 
-import type { BookmarkPreview } from "./bookmarkPreview";
+import type { CardBodyProps } from "./canvasCardBodies";
+import type { CanvasItem, CardStyle } from "./canvasTypes";
+import { cardBodies, paintsOwnBackground } from "./canvasCardBodies";
+import { cardBackground } from "./canvasColors";
 
-export interface CanvasItem {
-  // Client-side identity for React and interactions: the server id for
-  // loaded items, a client id for items added here (the save queue maps it to
-  // the server id once saved).
-  key: string;
-  bookmarkId: string | null;
-  kind: "bookmark" | "note";
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  content: string;
+export type { CanvasItem } from "./canvasTypes";
+
+export type ResizeHandle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
+const ALL_HANDLES: ResizeHandle[] = [
+  "n",
+  "s",
+  "e",
+  "w",
+  "ne",
+  "nw",
+  "se",
+  "sw",
+];
+
+const handlePos: Record<ResizeHandle, string> = {
+  n: "left-1/2 top-0 -translate-x-1/2 -translate-y-1/2 cursor-ns-resize",
+  s: "left-1/2 bottom-0 -translate-x-1/2 translate-y-1/2 cursor-ns-resize",
+  e: "right-0 top-1/2 translate-x-1/2 -translate-y-1/2 cursor-ew-resize",
+  w: "left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize",
+  ne: "right-0 top-0 translate-x-1/2 -translate-y-1/2 cursor-nesw-resize",
+  nw: "left-0 top-0 -translate-x-1/2 -translate-y-1/2 cursor-nwse-resize",
+  se: "right-0 bottom-0 translate-x-1/2 translate-y-1/2 cursor-nwse-resize",
+  sw: "left-0 bottom-0 -translate-x-1/2 translate-y-1/2 cursor-nesw-resize",
+};
+
+export interface CardPatch {
+  data?: Record<string, unknown>;
+  content?: string;
+  style?: Partial<CardStyle>;
 }
 
-export type ItemPointerAction = "select" | "move" | "resize";
-
-const toolButton =
-  "flex size-7 items-center justify-center rounded-md bg-background/90 text-foreground shadow-sm backdrop-blur hover:bg-accent";
-
-export default function CanvasItemView({
+/**
+ * A card's frame: position, selection, resize handles and the line handle.
+ * Pointer gestures are handled by the workspace through the data attributes
+ * (`data-canvas-item`, `data-handle`, `data-connector-handle`); the body
+ * draws the content.
+ */
+function CanvasItemView({
   item,
   selected,
-  autoFocus,
-  preview,
-  previewMissing,
-  onPointerAction,
-  onContentChange,
-  onRemove,
+  editing,
+  lifted,
+  dropTarget,
+  inColumn,
+  showLineHandle,
+  childCount,
+  zoom = 1,
+  readOnly,
+  onChange,
+  onExitEdit,
+  onRequestHeight,
 }: {
   item: CanvasItem;
   selected: boolean;
-  autoFocus?: boolean;
-  preview: BookmarkPreview | undefined;
-  previewMissing: boolean;
-  onPointerAction: (e: React.PointerEvent, action: ItemPointerAction) => void;
-  onContentChange: (content: string) => void;
-  onRemove: () => void;
+  editing: boolean;
+  /** Being dragged. */
+  lifted?: boolean;
+  /** Highlighted as where a drop goes (board cards). */
+  dropTarget?: boolean;
+  inColumn?: boolean;
+  showLineHandle?: boolean;
+  childCount?: number;
+  zoom?: number;
+  readOnly?: boolean;
+  onChange: (key: string, patch: CardPatch) => void;
+  onExitEdit: () => void;
+  onRequestHeight?: (key: string, h: number) => void;
 }) {
   const { t } = useTranslation();
-  const isNote = item.kind === "note";
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-
-  // Focus a new note so typing goes into it, not to page shortcuts like
-  // Backspace (which removes the selected item). Don't scroll the canvas.
-  useEffect(() => {
-    if (autoFocus) textareaRef.current?.focus({ preventScroll: true });
-  }, [autoFocus]);
+  if (item.kind === "connector") return null;
+  const style = item.style ?? {};
+  const Body: React.ComponentType<CardBodyProps> = cardBodies[item.kind].Body;
+  const isColumn = item.kind === "column";
+  const handles: ResizeHandle[] = isColumn
+    ? ["e", "w"]
+    : inColumn
+      ? ["s"]
+      : ALL_HANDLES;
+  // Handles keep their size on screen whatever the zoom.
+  const px = (n: number) => n / zoom;
 
   return (
     <div
-      data-canvas-item
+      data-canvas-item={item.key}
+      data-kind={item.kind}
       className={cn(
-        "group absolute flex flex-col overflow-hidden rounded-xl shadow-md ring-1 ring-black/5 transition-shadow hover:shadow-xl dark:ring-white/10",
-        isNote ? "bg-amber-100 dark:bg-amber-950" : "bg-card",
-        selected && "shadow-xl ring-2 ring-primary dark:ring-primary",
+        "group absolute",
+        "motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out",
+        lifted && "z-10 motion-safe:scale-[1.03]",
       )}
       style={{
         left: item.x,
         top: item.y,
         width: item.width,
         height: item.height,
-      }}
-      onPointerDown={(e) => {
-        // Controls inside the item keep their own behaviour.
-        if ((e.target as HTMLElement).closest("a,button,textarea")) return;
-        onPointerAction(e, "move");
+        rotate: style.rotation ? `${style.rotation}deg` : undefined,
       }}
     >
-      {isNote ? (
-        <>
-          <div
-            title={t("canvases.move")}
-            className="flex h-6 shrink-0 cursor-grab items-center justify-center text-amber-900/40 active:cursor-grabbing dark:text-amber-100/40"
-          >
-            <GripHorizontal className="size-4" />
-          </div>
-          <textarea
-            ref={textareaRef}
-            aria-label={t("common.note")}
-            className="min-h-0 w-full flex-1 resize-none bg-transparent px-4 pb-4 text-sm leading-relaxed text-stone-900 outline-none placeholder:text-stone-900/40 dark:text-amber-50 dark:placeholder:text-amber-50/40"
-            value={item.content}
-            maxLength={20000}
-            placeholder={t("canvases.write_note")}
-            onPointerDown={(e) => onPointerAction(e, "select")}
-            onChange={(e) => onContentChange(e.target.value)}
-          />
-        </>
-      ) : (
-        <div className="flex size-full cursor-grab flex-col active:cursor-grabbing">
-          {preview?.imageUrl ? (
-            <div className="min-h-0 flex-1 bg-muted">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                className="size-full object-cover"
-                src={preview.imageUrl}
-                alt=""
-                draggable={false}
-              />
-            </div>
-          ) : (
-            <div className="min-h-0 flex-1 overflow-hidden bg-muted/60 p-4 text-sm text-muted-foreground">
-              {preview?.text && (
-                <p className="line-clamp-[12] whitespace-pre-line">
-                  {preview.text}
-                </p>
-              )}
-            </div>
-          )}
-          <div className="shrink-0 px-3 py-2">
-            <div className="truncate text-sm font-medium">
-              {previewMissing
-                ? t("canvases.untitled_reference")
-                : preview?.title || t("canvases.untitled_reference")}
-            </div>
-            {preview?.subtitle && (
-              <div className="truncate text-xs text-muted-foreground">
-                {preview.subtitle}
-              </div>
-            )}
-          </div>
+      <div
+        className={cn(
+          "flex size-full flex-col overflow-hidden rounded-xl ring-1 ring-black/5 dark:ring-white/10",
+          "motion-safe:transition-[box-shadow] motion-safe:duration-150",
+          !paintsOwnBackground(item.kind) &&
+            cardBackground(item.kind, style.color),
+          isColumn ? "shadow-sm" : "shadow-md hover:shadow-lg",
+          lifted && "shadow-2xl",
+          selected && "ring-2 ring-primary dark:ring-primary",
+          dropTarget && "ring-4 ring-primary/60 dark:ring-primary/60",
+          !editing && "cursor-grab active:cursor-grabbing",
+        )}
+      >
+        <Body
+          item={{
+            id: item.key,
+            kind: item.kind,
+            content: item.content,
+            width: item.width,
+            height: item.height,
+            bookmarkId: item.bookmarkId,
+            ...(isColumn ? { childCount } : {}),
+          }}
+          data={item.data ?? {}}
+          style={style}
+          editing={editing}
+          readOnly={readOnly}
+          onChange={(patch) => onChange(item.key, patch)}
+          onRequestHeight={
+            onRequestHeight && cardBodies[item.kind].autoHeight
+              ? (h) => onRequestHeight(item.key, h)
+              : undefined
+          }
+          onExitEdit={onExitEdit}
+        />
+      </div>
+
+      {style.locked && (
+        <div
+          className="pointer-events-none absolute -left-2 -top-2 flex size-5 items-center justify-center rounded-full bg-background text-muted-foreground shadow ring-1 ring-border"
+          title={t("canvases.locked")}
+        >
+          <Lock className="size-3" />
         </div>
       )}
 
-      <div
-        className={cn(
-          "absolute right-2 top-2 flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100",
-          selected && "opacity-100",
-        )}
-      >
-        {!isNote && item.bookmarkId && (
-          <>
-            <Link
-              href={`/dashboard/preview/${item.bookmarkId}`}
-              title={t("canvases.open_reference")}
-              aria-label={t("canvases.open_reference")}
-              className={toolButton}
-            >
-              <Maximize2 className="size-3.5" />
-            </Link>
-            {preview?.sourceUrl && (
-              <a
-                href={preview.sourceUrl}
-                target="_blank"
-                rel="noreferrer"
-                title={t("canvases.open_source")}
-                aria-label={t("canvases.open_source")}
-                className={toolButton}
-              >
-                <ExternalLink className="size-3.5" />
-              </a>
+      {selected &&
+        !style.locked &&
+        !readOnly &&
+        handles.map((h) => (
+          <div
+            key={h}
+            data-handle={h}
+            title={t("canvases.resize")}
+            className={cn(
+              "absolute touch-none rounded-full border-primary bg-background shadow-sm",
+              handlePos[h],
             )}
-          </>
-        )}
-        <button
-          type="button"
-          title={t("canvases.remove_from_canvas")}
-          aria-label={t("canvases.remove_from_canvas")}
-          className={toolButton}
-          onClick={onRemove}
-        >
-          <X className="size-3.5" />
-        </button>
-      </div>
-
-      <div
-        title={t("canvases.resize")}
-        className={cn(
-          "absolute bottom-0 right-0 size-5 cursor-se-resize opacity-0 transition-opacity group-hover:opacity-100",
-          selected && "opacity-100",
-        )}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          onPointerAction(e, "resize");
-        }}
-      >
-        <svg
-          viewBox="0 0 10 10"
-          className="absolute bottom-1 right-1 size-2.5 text-muted-foreground"
-        >
-          <path
-            d="M9 1L1 9M9 5L5 9"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
+            style={{ width: px(12), height: px(12), borderWidth: px(2) }}
           />
-        </svg>
-      </div>
+        ))}
+
+      {showLineHandle && !readOnly && (
+        <div
+          data-connector-handle={item.key}
+          title={t("canvases.drag_to_connect")}
+          className="absolute flex cursor-crosshair touch-none items-center justify-center rounded-full bg-primary text-primary-foreground shadow"
+          style={{
+            right: px(-26),
+            top: px(-26),
+            width: px(20),
+            height: px(20),
+          }}
+        >
+          <svg viewBox="0 0 16 16" className="size-[70%]">
+            <path
+              d="M3 13L13 3M13 3H7M13 3V9"
+              stroke="currentColor"
+              strokeWidth="2"
+              fill="none"
+              strokeLinecap="round"
+            />
+          </svg>
+        </div>
+      )}
     </div>
   );
 }
+
+export default memo(CanvasItemView);
