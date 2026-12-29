@@ -6,6 +6,7 @@ export const API_KEY_SCOPE_RESOURCES = [
   "assets",
   "backups",
   "bookmarks",
+  "canvases",
   "feeds",
   "highlights",
   "lists",

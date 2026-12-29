@@ -25,6 +25,7 @@ export type ScopeGroup = (typeof SCOPE_GROUPS)[number];
 
 const RESOURCE_GROUPS: Record<ZApiKeyScopeResource, ScopeGroup> = {
   bookmarks: "content",
+  canvases: "content",
   lists: "content",
   tags: "content",
   highlights: "content",
@@ -64,6 +65,11 @@ const RESOURCE_TRANSLATION_KEYS = {
   bookmarks: {
     labelKey: "settings.api_keys.scopes.resources.bookmarks.label",
     descriptionKey: "settings.api_keys.scopes.resources.bookmarks.description",
+    hidden: false,
+  },
+  canvases: {
+    labelKey: "canvases.api_key_scope_label",
+    descriptionKey: "canvases.api_key_scope_description",
     hidden: false,
   },
   feeds: {

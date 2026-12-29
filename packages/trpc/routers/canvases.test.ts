@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { visualCanvasItems } from "@karakeep/db/schema";
 import { BookmarkTypes } from "@karakeep/shared/types/bookmarks";
 
+import type { ZApiKeyScope } from "@karakeep/shared/types/apiKeys";
+
 import type { APICallerType, CustomTestContext } from "../testUtils";
-import { defaultBeforeEach } from "../testUtils";
+import { defaultBeforeEach, getApiCaller } from "../testUtils";
 
 async function createBookmark(api: APICallerType, text = "Canvas ref") {
   const b = await api.bookmarks.createBookmark({
@@ -300,5 +302,66 @@ describe("Canvases Routes", () => {
     const got = await owner.canvases.get({ canvasId: c!.id });
     expect(got.canvas.name).toBe("Private");
     expect(got.items).toHaveLength(2);
+  });
+
+  describe("API key scopes", () => {
+    // An API-key caller acting as the first seeded user.
+    async function keyCaller(
+      { db, apiCallers }: CustomTestContext,
+      scopes: ZApiKeyScope[],
+    ) {
+      const { id } = await apiCallers[0].users.whoami();
+      return getApiCaller(db, id, undefined, "user", {
+        type: "apiKey",
+        keyId: "key",
+        scopes,
+      });
+    }
+
+    test<CustomTestContext>("bookmark-only keys can't use canvases", async (ctx) => {
+      const canvas = await ctx.apiCallers[0].canvases.create({ name: "Mine" });
+      const api = await keyCaller(ctx, ["bookmarks:readwrite"]);
+
+      // Bookmark access is unchanged.
+      await expect(api.bookmarks.getBookmarks({})).resolves.toBeDefined();
+      await expect(api.canvases.list()).rejects.toThrow(/canvases:read/);
+      await expect(api.canvases.get({ canvasId: canvas!.id })).rejects.toThrow(
+        /canvases:read/,
+      );
+      await expect(
+        api.canvases.save({ canvasId: canvas!.id, items: [note("x")] }),
+      ).rejects.toThrow(/canvases:readwrite/);
+    });
+
+    test<CustomTestContext>("canvas-scoped keys", async (ctx) => {
+      const canvas = await ctx.apiCallers[0].canvases.create({ name: "Mine" });
+
+      const reader = await keyCaller(ctx, ["canvases:read"]);
+      expect((await reader.canvases.list()).map((c) => c.id)).toEqual([
+        canvas!.id,
+      ]);
+      await expect(
+        reader.canvases.save({ canvasId: canvas!.id, items: [note("x")] }),
+      ).rejects.toThrow(/canvases:readwrite/);
+      // A canvas scope doesn't open up bookmarks.
+      await expect(reader.bookmarks.getBookmarks({})).rejects.toThrow(
+        /bookmarks:read/,
+      );
+
+      const writer = await keyCaller(ctx, ["canvases:readwrite"]);
+      await writer.canvases.save({ canvasId: canvas!.id, items: [note("x")] });
+      expect(
+        (await writer.canvases.get({ canvasId: canvas!.id })).items,
+      ).toHaveLength(1);
+    });
+
+    test<CustomTestContext>("full-access keys can use canvases", async (ctx) => {
+      const api = await keyCaller(ctx, ["fullaccess"]);
+      const canvas = await api.canvases.create({ name: "Full" });
+      await api.canvases.save({ canvasId: canvas!.id, items: [note("x")] });
+      expect((await api.canvases.list()).map((c) => c.id)).toEqual([
+        canvas!.id,
+      ]);
+    });
   });
 });

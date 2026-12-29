@@ -11,7 +11,8 @@ import {
 import type { AuthedContext } from "../index";
 import { createScopedAuthedProcedure, router } from "../index";
 
-const proc = createScopedAuthedProcedure("bookmarks");
+// Canvases have their own scope: bookmark-only API keys don't reach them.
+const proc = createScopedAuthedProcedure("canvases");
 
 const zCanvasName = z.string().trim().min(1).max(100);
 
