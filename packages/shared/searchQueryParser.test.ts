@@ -893,4 +893,74 @@ describe("Search Query Parser", () => {
       },
     });
   });
+  test("canvas queries", () => {
+    expect(parseSearchQuery("canvas:moodboard")).toEqual({
+      result: "full",
+      text: "",
+      matcher: { type: "canvasName", canvasName: "moodboard", inverse: false },
+    });
+    expect(parseSearchQuery('-canvas:"Mood Board"')).toEqual({
+      result: "full",
+      text: "",
+      matcher: { type: "canvasName", canvasName: "Mood Board", inverse: true },
+    });
+    expect(parseSearchQuery("!canvas:moodboard")).toEqual({
+      result: "full",
+      text: "",
+      matcher: { type: "canvasName", canvasName: "moodboard", inverse: true },
+    });
+    // The name is passed through as typed; matching is case-insensitive.
+    expect(parseSearchQuery("canvas:MoodBoard").matcher).toEqual({
+      type: "canvasName",
+      canvasName: "MoodBoard",
+      inverse: false,
+    });
+    expect(parseSearchQuery("is:oncanvas")).toEqual({
+      result: "full",
+      text: "",
+      matcher: { type: "onCanvas", onCanvas: true },
+    });
+    expect(parseSearchQuery("-is:oncanvas")).toEqual({
+      result: "full",
+      text: "",
+      matcher: { type: "onCanvas", onCanvas: false },
+    });
+    expect(parseSearchQuery("!is:oncanvas")).toEqual({
+      result: "full",
+      text: "",
+      matcher: { type: "onCanvas", onCanvas: false },
+    });
+    expect(
+      parseSearchQuery('is:fav (canvas:a or canvas:"b c") -is:oncanvas'),
+    ).toEqual({
+      result: "full",
+      text: "",
+      matcher: {
+        type: "and",
+        matchers: [
+          { type: "favourited", favourited: true },
+          {
+            type: "or",
+            matchers: [
+              { type: "canvasName", canvasName: "a", inverse: false },
+              { type: "canvasName", canvasName: "b c", inverse: false },
+            ],
+          },
+          { type: "onCanvas", onCanvas: false },
+        ],
+      },
+    });
+    // Words that merely start with "canvas" stay plain text.
+    expect(parseSearchQuery("canvases canvas")).toEqual({
+      result: "full",
+      text: "canvases canvas",
+      matcher: undefined,
+    });
+    // A qualifier with no value is still being typed.
+    expect(parseSearchQuery("is:fav canvas:")).toEqual({
+      result: "full",
+      text: "canvas:",
+      matcher: { type: "favourited", favourited: true },
+    });
+  });
 });

@@ -44,7 +44,7 @@ const lexerRules: [RegExp, TokenType][] = [
 
   [/^#/, TokenType.Hash],
   [
-    /^(is|has|url|list|after|before|age|feed|title|tag|source):/,
+    /^(is|has|url|list|canvas|after|before|age|feed|title|tag|source):/,
     TokenType.Qualifier,
   ],
 
@@ -148,6 +148,11 @@ MATCHER.setPattern(
               text: "",
               matcher: { type: "inlist", inList: !minus },
             };
+          case "oncanvas":
+            return {
+              text: "",
+              matcher: { type: "onCanvas", onCanvas: !minus },
+            };
           case "link":
             return {
               text: "",
@@ -245,6 +250,15 @@ MATCHER.setPattern(
             return {
               text: "",
               matcher: { type: "listName", listName: ident, inverse: !!minus },
+            };
+          case "canvas:":
+            return {
+              text: "",
+              matcher: {
+                type: "canvasName",
+                canvasName: ident,
+                inverse: !!minus,
+              },
             };
           case "feed:":
             return {

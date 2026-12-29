@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Globe,
   History,
+  LayoutDashboard,
   ListTree,
   RssIcon,
   Sparkles,
@@ -55,6 +56,12 @@ const QUALIFIER_DEFINITIONS = [
     appendSpace: true,
   },
   {
+    value: "is:oncanvas",
+    descriptionKey: "search.is_on_any_canvas",
+    negatedDescriptionKey: "search.is_not_on_any_canvas",
+    appendSpace: true,
+  },
+  {
     value: "has:notes",
     descriptionKey: "search.has_notes",
     negatedDescriptionKey: "search.has_no_notes",
@@ -97,6 +104,10 @@ const QUALIFIER_DEFINITIONS = [
     descriptionKey: "search.is_in_list",
   },
   {
+    value: "canvas:",
+    descriptionKey: "search.is_on_canvas",
+  },
+  {
     value: "after:",
     descriptionKey: "search.created_on_or_after",
   },
@@ -119,7 +130,7 @@ const QUALIFIER_DEFINITIONS = [
 ] satisfies readonly QualifierDefinition[];
 
 export interface AutocompleteSuggestionItem {
-  type: "token" | "tag" | "list" | "feed" | "source";
+  type: "token" | "tag" | "list" | "canvas" | "feed" | "source";
   id: string;
   label: string;
   insertText: string;
@@ -426,6 +437,63 @@ const useListSuggestions = (
   return listSuggestions;
 };
 
+const useCanvasSuggestions = (
+  parsed: ParsedSearchState,
+): AutocompleteSuggestionItem[] => {
+  const api = useTRPC();
+  const shouldSuggestCanvases =
+    parsed.normalizedTokenWithoutMinus.startsWith("canvas:");
+  const canvasSearchTerm = stripSurroundingQuotes(
+    shouldSuggestCanvases
+      ? parsed.tokenWithoutMinus.slice("canvas:".length)
+      : "",
+  ).toLowerCase();
+  // Only fetched once the user starts typing a canvas: qualifier.
+  const { data: canvasResults } = useQuery(
+    api.canvases.list.queryOptions(undefined, {
+      enabled: shouldSuggestCanvases,
+    }),
+  );
+
+  return useMemo<AutocompleteSuggestionItem[]>(() => {
+    if (!shouldSuggestCanvases) {
+      return [];
+    }
+
+    // canvas: matches every canvas with the name, ignoring case, so suggest
+    // each name once.
+    const seenNames = new Set<string>();
+    return (canvasResults ?? [])
+      .filter((canvas) => canvas.name.toLowerCase().includes(canvasSearchTerm))
+      .filter((canvas) => {
+        const normalizedName = canvas.name.toLowerCase();
+        if (seenNames.has(normalizedName)) {
+          return false;
+        }
+        seenNames.add(normalizedName);
+        return true;
+      })
+      .slice(0, MAX_DISPLAY_SUGGESTIONS)
+      .map((canvas) => {
+        const insertText = `${parsed.isTokenNegative ? "-" : ""}canvas:${formatSearchValue(canvas.name)}`;
+        return {
+          type: "canvas" as const,
+          id: `canvas-${canvas.id}`,
+          label: insertText,
+          insertText,
+          appendSpace: true,
+          description: undefined,
+          Icon: LayoutDashboard,
+        } satisfies AutocompleteSuggestionItem;
+      });
+  }, [
+    shouldSuggestCanvases,
+    canvasResults,
+    canvasSearchTerm,
+    parsed.isTokenNegative,
+  ]);
+};
+
 const SOURCE_VALUES = zBookmarkSourceSchema.options;
 
 const useSourceSuggestions = (
@@ -519,6 +587,7 @@ export const useSearchAutocomplete = ({
   const qualifierSuggestions = useQualifierSuggestions(parsedState, t);
   const tagSuggestions = useTagSuggestions(parsedState);
   const listSuggestions = useListSuggestions(parsedState);
+  const canvasSuggestions = useCanvasSuggestions(parsedState);
   const feedSuggestions = useFeedSuggestions(parsedState);
   const sourceSuggestions = useSourceSuggestions(parsedState);
   const historyItems = useHistorySuggestions(value, history);
@@ -540,6 +609,14 @@ export const useSearchAutocomplete = ({
         id: "lists",
         label: t("search.lists"),
         items: listSuggestions,
+      });
+    }
+
+    if (canvasSuggestions.length > 0) {
+      groups.push({
+        id: "canvases",
+        label: t("search.canvases"),
+        items: canvasSuggestions,
       });
     }
 
@@ -581,6 +658,7 @@ export const useSearchAutocomplete = ({
     qualifierSuggestions,
     tagSuggestions,
     listSuggestions,
+    canvasSuggestions,
     feedSuggestions,
     sourceSuggestions,
     historyItems,

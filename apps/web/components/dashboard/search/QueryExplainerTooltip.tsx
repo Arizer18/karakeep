@@ -37,6 +37,17 @@ function MatcherComp({ matcher }: { matcher: Matcher }) {
           <TableCell>{matcher.listName}</TableCell>
         </TableRow>
       );
+    case "canvasName":
+      return (
+        <TableRow>
+          <TableCell>
+            {matcher.inverse
+              ? t("search.is_not_on_canvas")
+              : t("search.is_on_canvas")}
+          </TableCell>
+          <TableCell>{matcher.canvasName}</TableCell>
+        </TableRow>
+      );
     case "dateAfter":
       return (
         <TableRow>
@@ -124,6 +135,16 @@ function MatcherComp({ matcher }: { matcher: Matcher }) {
             {matcher.inList
               ? t("search.is_in_any_list")
               : t("search.is_not_in_any_list")}
+          </TableCell>
+        </TableRow>
+      );
+    case "onCanvas":
+      return (
+        <TableRow>
+          <TableCell colSpan={2} className="text-center">
+            {matcher.onCanvas
+              ? t("search.is_on_any_canvas")
+              : t("search.is_not_on_any_canvas")}
           </TableCell>
         </TableRow>
       );
