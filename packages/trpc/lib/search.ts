@@ -16,6 +16,7 @@ import {
   SQL,
   sql,
 } from "drizzle-orm";
+import { TRPCError } from "@trpc/server";
 
 import { ciContains, ciNotContains, sqlFalse } from "@karakeep/db";
 import {
@@ -33,12 +34,31 @@ import {
   visualCanvasItems,
 } from "@karakeep/db/schema";
 import { parseSearchQuery } from "@karakeep/shared/searchQueryParser";
+import {
+  apiKeyScopesGrantScope,
+  getApiKeyScope,
+} from "@karakeep/shared/types/apiKeys";
 import { Matcher } from "@karakeep/shared/types/search";
 import { toAbsoluteDate } from "@karakeep/shared/utils/relativeDateUtils";
 
 import { AuthedContext } from "..";
 
 const MAX_VISITED_LISTS = 30;
+
+// Canvas membership is behind its own API key scope, so searching by it
+// needs that scope too. Fails the whole query rather than dropping the term.
+function ensureCanReadCanvases(ctx: AuthedContext) {
+  const scope = getApiKeyScope("canvases", "read");
+  if (
+    ctx.auth?.type === "apiKey" &&
+    !apiKeyScopesGrantScope(ctx.auth.scopes, scope)
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `API key is missing required scope: ${scope}`,
+    });
+  }
+}
 
 // SQLite caps expression depth at 1000 and a flat chain of N ANDs/ORs nests N
 // deep, so combine conditions as a balanced tree (depth log2(N)) instead.
@@ -186,6 +206,7 @@ export async function getBookmarksConditionFromMatcher(
     }
     case "canvasName":
     case "onCanvas": {
+      ensureCanReadCanvases(ctx);
       // Probes the canvas items of each bookmark through the bookmarkId
       // index, then the canvas by primary key to scope it to the caller.
       // Note items have no bookmarkId, so they never match.
