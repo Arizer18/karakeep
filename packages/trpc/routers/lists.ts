@@ -103,7 +103,7 @@ export const listsAppRouter = router({
       // The size of a smart list tells which bookmarks match its query.
       if (input.query !== undefined) {
         ensureCanReadBookmarks(ctx.auth);
-        ensureCanSaveSmartQuery(ctx, input.query);
+        await ensureCanSaveSmartQuery(ctx, input.query);
       }
       const list = await List.create(ctx, input);
       addLogFields<"list.create">({ "list.id": list.id });
@@ -119,7 +119,7 @@ export const listsAppRouter = router({
         ensureCanReadBookmarks(ctx.auth);
       }
       if (input.query) {
-        ensureCanSaveSmartQuery(ctx, input.query);
+        await ensureCanSaveSmartQuery(ctx, input.query);
       }
       await ctx.list.update(input);
       if (input.public !== undefined) {

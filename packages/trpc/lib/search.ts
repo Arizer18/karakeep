@@ -50,11 +50,15 @@ const MAX_VISITED_LISTS = 30;
 const CANVASES_READ_SCOPE = getApiKeyScope("canvases", "read");
 const MISSING_CANVASES_SCOPE_MESSAGE = `API key is missing required scope: ${CANVASES_READ_SCOPE}`;
 
-function ensureCanReadCanvases(ctx: AuthedContext) {
-  if (
+function lacksCanvasesScope(ctx: AuthedContext) {
+  return (
     ctx.auth?.type === "apiKey" &&
     !apiKeyScopesGrantScope(ctx.auth.scopes, CANVASES_READ_SCOPE)
-  ) {
+  );
+}
+
+function ensureCanReadCanvases(ctx: AuthedContext) {
+  if (lacksCanvasesScope(ctx)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: MISSING_CANVASES_SCOPE_MESSAGE,
@@ -70,23 +74,66 @@ export function isMissingCanvasesScopeError(error: unknown) {
   );
 }
 
-function usesCanvases(matcher: Matcher): boolean {
+// Whether the matcher uses canvas terms, directly or through the smart lists
+// it references with list:, followed like getBookmarksConditionForList does.
+async function reachesCanvases(
+  ctx: AuthedContext,
+  matcher: Matcher,
+  visitedListIds: Set<string>,
+): Promise<boolean> {
   switch (matcher.type) {
     case "canvasName":
     case "onCanvas":
       return true;
     case "and":
     case "or":
-      return matcher.matchers.some(usesCanvases);
+      for (const m of matcher.matchers) {
+        if (await reachesCanvases(ctx, m, visitedListIds)) {
+          return true;
+        }
+      }
+      return false;
+    case "listName": {
+      const lists = await ctx.db.query.bookmarkLists.findMany({
+        columns: { id: true, query: true },
+        where: and(
+          eq(bookmarkLists.userId, ctx.user.id),
+          eq(bookmarkLists.name, matcher.listName),
+          eq(bookmarkLists.type, "smart"),
+        ),
+      });
+      for (const list of lists) {
+        if (
+          visitedListIds.size >= MAX_VISITED_LISTS ||
+          visitedListIds.has(list.id) ||
+          !list.query
+        ) {
+          continue;
+        }
+        visitedListIds.add(list.id);
+        const { matcher: nested } = parseSearchQuery(list.query);
+        if (nested && (await reachesCanvases(ctx, nested, visitedListIds))) {
+          return true;
+        }
+      }
+      return false;
+    }
     default:
       return false;
   }
 }
 
-// For saving a smart list: checks the query's own terms without running it.
-export function ensureCanSaveSmartQuery(ctx: AuthedContext, query: string) {
+// For saving a smart list: checks the query's terms, including those of the
+// smart lists it references, without running it.
+export async function ensureCanSaveSmartQuery(
+  ctx: AuthedContext,
+  query: string,
+) {
+  if (!lacksCanvasesScope(ctx)) {
+    return;
+  }
   const { matcher } = parseSearchQuery(query);
-  if (matcher && usesCanvases(matcher)) {
+  if (matcher && (await reachesCanvases(ctx, matcher, new Set()))) {
     ensureCanReadCanvases(ctx);
   }
 }

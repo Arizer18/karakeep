@@ -2069,6 +2069,45 @@ describe("canvas smart lists and API key scopes", () => {
     }
   });
 
+  test<CustomTestContext>("saving needs canvases:read for canvas terms in referenced smart lists", async (ctx) => {
+    const { owner, keyCaller } = await setup(ctx);
+    const noCanvases = await keyCaller(["bookmarks:read", "lists:readwrite"]);
+    await owner.lists.create(smart("Placed", "is:oncanvas"));
+    await owner.lists.create(smart("Via placed", "is:fav or list:Placed"));
+    // Cycles and manual lists with the same name don't break the walk.
+    await owner.lists.create(smart("Loop", "list:Loop or is:fav"));
+    await owner.lists.create({ name: "Placed", icon: "📋" });
+
+    for (const query of [
+      "list:Placed",
+      "-list:Placed",
+      "is:fav (tag:a or list:Placed)",
+      'list:"Via placed"',
+      'list:Loop or list:"Via placed"',
+    ]) {
+      await expect(
+        noCanvases.lists.create(smart("x", query)),
+      ).rejects.toMatchObject(FORBIDDEN);
+    }
+    const plain = await noCanvases.lists.create(smart("loops", "list:Loop"));
+    await expect(
+      noCanvases.lists.edit({ listId: plain.id, query: 'list:"Via placed"' }),
+    ).rejects.toMatchObject(FORBIDDEN);
+    expect((await owner.lists.get({ listId: plain.id })).query).toBe(
+      "list:Loop",
+    );
+    // References that never reach canvas terms are fine.
+    await noCanvases.lists.edit({ listId: plain.id, query: "list:Missing" });
+
+    for (const api of [
+      await keyCaller(["bookmarks:read", "lists:readwrite", "canvases:read"]),
+      await keyCaller(["fullaccess"]),
+      owner,
+    ]) {
+      await api.lists.create(smart("nested", 'list:"Via placed"'));
+    }
+  });
+
   test<CustomTestContext>("stats leave out canvas smart lists the key can't count", async (ctx) => {
     const { owner, bookmarkId, keyCaller } = await setup(ctx);
     const manual = await owner.lists.create({ name: "manual", icon: "📋" });
