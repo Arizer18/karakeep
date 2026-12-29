@@ -2293,6 +2293,146 @@ describe("Bookmark Routes", () => {
       ).toEqual(mine.id);
     });
 
+    test.for([
+      [
+        "Instagram import then share",
+        "https://www.instagram.com/reel/DAbc123XyZ_/",
+        "https://www.instagram.com/reel/DAbc123XyZ_/?igsh=MWQ1ZGUxMzBkMA==",
+      ],
+      [
+        "Instagram reel as post",
+        "https://www.instagram.com/p/DAbc123XyZ_/",
+        "https://instagram.com/reels/DAbc123XyZ_?utm_source=ig_web_copy_link",
+      ],
+      [
+        "Instagram username prefix",
+        "https://www.instagram.com/p/DAbc123XyZ_/",
+        "https://www.instagram.com/some.user/p/DAbc123XyZ_/?img_index=2",
+      ],
+      [
+        "YouTube short link",
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://youtu.be/dQw4w9WgXcQ?si=AbCdEf123",
+      ],
+      [
+        "YouTube watch with extra params",
+        "https://youtu.be/dQw4w9WgXcQ",
+        "https://m.youtube.com/watch?v=dQw4w9WgXcQ&feature=share&t=42",
+      ],
+      [
+        "YouTube shorts",
+        "https://www.youtube.com/shorts/dQw4w9WgXcQ?feature=share",
+        "https://youtube.com/shorts/dQw4w9WgXcQ?si=x",
+      ],
+      [
+        "Reddit share",
+        "https://www.reddit.com/r/design/comments/1abc2d/some_title/",
+        "https://www.reddit.com/r/design/comments/1abc2d/some_title/?share_id=Xy&utm_source=share",
+      ],
+      [
+        "Reddit old host and other slug",
+        "https://old.reddit.com/r/design/comments/1abc2d/x/",
+        "https://www.reddit.com/r/design/comments/1abc2d/some_title",
+      ],
+      [
+        "redd.it",
+        "https://www.reddit.com/comments/1abc2d/",
+        "https://redd.it/1abc2d",
+      ],
+      [
+        "X and Twitter",
+        "https://twitter.com/someone/status/1790000000000000001",
+        "https://x.com/someone/status/1790000000000000001?s=20&t=abc",
+      ],
+      [
+        "X mobile",
+        "https://x.com/someone/status/1790000000000000001",
+        "https://mobile.twitter.com/someone/status/1790000000000000001?ref_src=twsrc",
+      ],
+      [
+        "Pinterest",
+        "https://www.pinterest.com/pin/123456789012345678/",
+        "https://pinterest.com/pin/123456789012345678/?utm_source=app&invite_code=abc&sender=1",
+      ],
+    ] as const)(
+      "dedups platform %s",
+      async ([_name, first, second], context) => {
+        const { apiCallers } = context as unknown as CustomTestContext;
+        const api = apiCallers[0].bookmarks;
+        const original = await createLink(api, first);
+        const again = await createLink(api, second);
+        expect(again.alreadyExists).toBe(true);
+        expect(again.id).toEqual(original.id);
+        // The stored URL is kept as first saved.
+        assert(again.content.type === BookmarkTypes.LINK);
+        expect(again.content.url).toEqual(first);
+        expect((await api.checkUrl({ url: second })).bookmarkId).toEqual(
+          original.id,
+        );
+      },
+    );
+
+    test.for([
+      [
+        "Instagram ids",
+        "https://www.instagram.com/p/DAbc123XyZ_/",
+        "https://www.instagram.com/p/DAbc123XyZ_2/",
+      ],
+      [
+        "YouTube ids",
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://youtu.be/aaaaaaaaaaa?si=x",
+      ],
+      [
+        "Reddit ids",
+        "https://www.reddit.com/r/design/comments/1abc2d/t/",
+        "https://www.reddit.com/r/design/comments/1abc2e/t/?share_id=x",
+      ],
+      [
+        "X ids",
+        "https://x.com/someone/status/179000000000000000",
+        "https://x.com/someone/status/1790000000000000001",
+      ],
+      [
+        "Pinterest ids",
+        "https://www.pinterest.com/pin/123/",
+        "https://www.pinterest.com/pin/1234/",
+      ],
+      [
+        "tracking params on other sites",
+        "https://example.com/p/DAbc123XyZ_/",
+        "https://example.com/p/DAbc123XyZ_/?igsh=x&utm_source=y",
+      ],
+    ] as const)(
+      "keeps platform %s distinct",
+      async ([_name, first, second], context) => {
+        const { apiCallers } = context as unknown as CustomTestContext;
+        const api = apiCallers[0].bookmarks;
+        const original = await createLink(api, first);
+        expect((await api.checkUrl({ url: second })).bookmarkId).toBeNull();
+        const other = await createLink(api, second);
+        expect(other.alreadyExists).toBe(false);
+        expect(other.id).not.toEqual(original.id);
+      },
+    );
+
+    test<CustomTestContext>("never dedups platform links across users", async ({
+      apiCallers,
+    }) => {
+      const api1 = apiCallers[0].bookmarks;
+      const api2 = apiCallers[1].bookmarks;
+      const mine = await createLink(
+        api1,
+        "https://www.instagram.com/reel/DAbc123XyZ_/",
+      );
+      const theirs = await createLink(
+        api2,
+        "https://www.instagram.com/reel/DAbc123XyZ_/?igsh=x",
+      );
+      expect(theirs.alreadyExists).toBe(false);
+      expect(theirs.id).not.toEqual(mine.id);
+    });
+
     test<CustomTestContext>("prefers the exact stored URL", async ({
       apiCallers,
       db,
