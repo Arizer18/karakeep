@@ -40,6 +40,7 @@ export interface ImportDeps {
   createImportSession: (input: {
     name: string;
     rootListId: string;
+    message?: string;
   }) => Promise<{ id: string }>;
   finalizeImportStaging: (sessionId: string) => Promise<void>;
 }
@@ -62,12 +63,15 @@ export async function importBookmarksFromFile(
     file,
     source,
     rootListName,
+    sessionMessage,
     deps,
     onProgress,
   }: {
     file: { text: () => Promise<string> };
     source: ImportSource;
     rootListName: string;
+    /** Kept with the session, e.g. what the export held that wasn't imported. */
+    sessionMessage?: string;
     deps: ImportDeps;
     onProgress?: (id: string, done: number, total: number) => void;
   },
@@ -93,6 +97,7 @@ export async function importBookmarksFromFile(
   const session = await deps.createImportSession({
     name: `${source.charAt(0).toUpperCase() + source.slice(1)} Import - ${new Date().toLocaleDateString()}`,
     rootListId: rootList.id,
+    ...(sessionMessage ? { message: sessionMessage } : {}),
   });
 
   onProgress?.(session.id, 0, parsedBookmarks.length);

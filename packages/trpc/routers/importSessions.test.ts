@@ -404,6 +404,104 @@ describe("ImportSessions Routes", () => {
     });
   });
 
+  test<CustomTestContext>("stats count the final result of each item", async ({
+    apiCallers,
+    db,
+  }) => {
+    const api = apiCallers[0];
+    const session = await api.importSessions.createImportSession({
+      name: "Results",
+      message: "2 entries of the export weren't imported",
+    });
+    const user = (await db.query.users.findFirst())!;
+    const bookmarkIds: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const [bookmark] = await db
+        .insert(bookmarks)
+        .values({ userId: user.id, type: BookmarkTypes.TEXT })
+        .returning();
+      bookmarkIds.push(bookmark.id);
+    }
+
+    await db.insert(importStagingBookmarks).values([
+      {
+        importSessionId: session.id,
+        type: "text",
+        content: "imported",
+        status: "completed",
+        result: "accepted",
+        resultBookmarkId: bookmarkIds[0],
+      },
+      {
+        importSessionId: session.id,
+        type: "text",
+        content: "imported without a preview",
+        status: "completed",
+        result: "accepted",
+        resultReason: "Saved, but the page couldn't be fetched",
+        resultBookmarkId: bookmarkIds[1],
+      },
+      {
+        // As older workers recorded a crawl failure.
+        importSessionId: session.id,
+        type: "text",
+        content: "rejected after crawling",
+        status: "failed",
+        result: "rejected",
+        resultReason: "Crawl failed",
+        resultBookmarkId: bookmarkIds[2],
+      },
+      {
+        importSessionId: session.id,
+        type: "text",
+        content: "duplicate",
+        status: "completed",
+        result: "skipped_duplicate",
+        resultReason: "URL already exists",
+        resultBookmarkId: bookmarkIds[3],
+      },
+      {
+        importSessionId: session.id,
+        type: "text",
+        content: "rejected",
+        status: "failed",
+        result: "rejected",
+        resultReason: "Invalid URL",
+      },
+      {
+        // Accepted, but still waiting for its crawl.
+        importSessionId: session.id,
+        type: "text",
+        content: "processing",
+        status: "processing",
+        result: "accepted",
+        resultBookmarkId: bookmarkIds[0],
+      },
+      {
+        importSessionId: session.id,
+        type: "text",
+        content: "pending",
+        status: "pending",
+      },
+    ]);
+
+    const stats = await api.importSessions.getImportSessionStats({
+      importSessionId: session.id,
+    });
+    expect(stats).toMatchObject({
+      message: "2 entries of the export weren't imported",
+      totalBookmarks: 7,
+      completedBookmarks: 3,
+      failedBookmarks: 2,
+      pendingBookmarks: 1,
+      processingBookmarks: 1,
+      importedBookmarks: 3,
+      previewFailedBookmarks: 2,
+      duplicateBookmarks: 1,
+      rejectedBookmarks: 1,
+    });
+  });
+
   test<CustomTestContext>("list import sessions returns all sessions", async ({
     apiCallers,
   }) => {

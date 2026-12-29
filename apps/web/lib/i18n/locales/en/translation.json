@@ -867,7 +867,10 @@
         "pending": "{{count}} pending",
         "processing": "{{count}} processing",
         "completed": "{{count}} completed",
-        "failed": "{{count}} failed"
+        "failed": "{{count}} failed",
+        "imported": "{{count}} imported",
+        "preview_failed": "{{count}} without a preview",
+        "duplicates": "{{count}} already saved"
       },
       "imported_to": "Imported to:",
       "view_list": "View list",

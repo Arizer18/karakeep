@@ -14,6 +14,8 @@ import {
   useResumeImportSession,
 } from "@/lib/hooks/useImportSessions";
 import { useTranslation } from "@/lib/i18n/client";
+
+import { ImportSessionBadges } from "./ImportSessionBadges";
 import { formatDistanceToNow } from "date-fns";
 import {
   AlertCircle,
@@ -173,52 +175,7 @@ export function ImportSessionCard({ session }: ImportSessionCardProps) {
           {/* Stats Breakdown */}
           {stats.totalBookmarks > 0 && (
             <div className="space-y-3">
-              <div className="flex flex-wrap gap-2">
-                {stats.pendingBookmarks > 0 && (
-                  <Badge
-                    variant="secondary"
-                    className="bg-amber-500/10 text-amber-700 hover:bg-amber-500/10 dark:text-amber-400"
-                  >
-                    <Clock className="mr-1.5 h-3 w-3" />
-                    {t("settings.import_sessions.badges.pending", {
-                      count: stats.pendingBookmarks,
-                    })}
-                  </Badge>
-                )}
-                {stats.processingBookmarks > 0 && (
-                  <Badge
-                    variant="secondary"
-                    className="bg-blue-500/10 text-blue-700 hover:bg-blue-500/10 dark:text-blue-400"
-                  >
-                    <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
-                    {t("settings.import_sessions.badges.processing", {
-                      count: stats.processingBookmarks,
-                    })}
-                  </Badge>
-                )}
-                {stats.completedBookmarks > 0 && (
-                  <Badge
-                    variant="secondary"
-                    className="bg-green-500/10 text-green-700 hover:bg-green-500/10 dark:text-green-400"
-                  >
-                    <CheckCircle2 className="mr-1.5 h-3 w-3" />
-                    {t("settings.import_sessions.badges.completed", {
-                      count: stats.completedBookmarks,
-                    })}
-                  </Badge>
-                )}
-                {stats.failedBookmarks > 0 && (
-                  <Badge
-                    variant="secondary"
-                    className="bg-destructive/10 text-destructive hover:bg-destructive/10"
-                  >
-                    <AlertCircle className="mr-1.5 h-3 w-3" />
-                    {t("settings.import_sessions.badges.failed", {
-                      count: stats.failedBookmarks,
-                    })}
-                  </Badge>
-                )}
-              </div>
+              <ImportSessionBadges stats={stats} />
             </div>
           )}
 
