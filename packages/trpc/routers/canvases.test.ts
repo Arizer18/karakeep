@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { visualCanvasItems } from "@karakeep/db/schema";
 import { BookmarkTypes } from "@karakeep/shared/types/bookmarks";
 
+import type { ZApiKeyScope } from "@karakeep/shared/types/apiKeys";
+
 import type { APICallerType, CustomTestContext } from "../testUtils";
-import { defaultBeforeEach } from "../testUtils";
+import { defaultBeforeEach, getApiCaller } from "../testUtils";
 
 async function createBookmark(api: APICallerType, text = "Canvas ref") {
   const b = await api.bookmarks.createBookmark({
@@ -300,5 +302,177 @@ describe("Canvases Routes", () => {
     const got = await owner.canvases.get({ canvasId: c!.id });
     expect(got.canvas.name).toBe("Private");
     expect(got.items).toHaveLength(2);
+  });
+
+  describe("versions and stable item ids", () => {
+    test<CustomTestContext>("items keep their ids across saves", async ({
+      apiCallers,
+    }) => {
+      const api = apiCallers[0];
+      const c = await api.canvases.create({ name: "Ids" });
+      const first = await api.canvases.save({
+        canvasId: c!.id,
+        items: [note("a"), note("b")],
+      });
+      expect(first.itemIds).toHaveLength(2);
+      const [idA, idB] = first.itemIds;
+
+      // Edit a, drop b, add c, and put a on top.
+      const second = await api.canvases.save({
+        canvasId: c!.id,
+        items: [{ ...note("c") }, { ...note("a, edited", 50, 60), id: idA }],
+      });
+      expect(second.itemIds[1]).toBe(idA);
+      expect(second.itemIds[0]).not.toBe(idB);
+
+      const got = await api.canvases.get({ canvasId: c!.id });
+      expect(got.items.map((i) => [i.id, i.content, i.x])).toEqual([
+        [second.itemIds[0], "c", 10],
+        [idA, "a, edited", 50],
+      ]);
+    });
+
+    test<CustomTestContext>("ids from elsewhere aren't reused", async ({
+      apiCallers,
+    }) => {
+      const [owner, other] = apiCallers;
+      const mine = await owner.canvases.create({ name: "Mine" });
+      const { itemIds } = await owner.canvases.save({
+        canvasId: mine!.id,
+        items: [note("private")],
+      });
+
+      // Another user (or another canvas) names that id: it becomes a new item.
+      const theirs = await other!.canvases.create({ name: "Theirs" });
+      const res = await other!.canvases.save({
+        canvasId: theirs!.id,
+        items: [{ ...note("hijack"), id: itemIds[0] }],
+      });
+      expect(res.itemIds[0]).not.toBe(itemIds[0]);
+      const ownerItems = (await owner.canvases.get({ canvasId: mine!.id }))
+        .items;
+      expect(ownerItems.map((i) => [i.id, i.content])).toEqual([
+        [itemIds[0], "private"],
+      ]);
+
+      // A duplicated id only keeps the first occurrence.
+      const dup = await owner.canvases.save({
+        canvasId: mine!.id,
+        items: [
+          { ...note("one"), id: itemIds[0] },
+          { ...note("two"), id: itemIds[0] },
+        ],
+      });
+      expect(dup.itemIds[0]).toBe(itemIds[0]);
+      expect(dup.itemIds[1]).not.toBe(itemIds[0]);
+    });
+
+    test<CustomTestContext>("baseVersion rejects stale saves", async ({
+      apiCallers,
+    }) => {
+      const api = apiCallers[0];
+      const c = await api.canvases.create({ name: "Versions" });
+      expect((await api.canvases.get({ canvasId: c!.id })).canvas.version).toBe(
+        0,
+      );
+
+      const tabA = await api.canvases.save({
+        canvasId: c!.id,
+        items: [note("from A")],
+        baseVersion: 0,
+      });
+      expect(tabA.version).toBe(1);
+
+      // Another tab still based on version 0 is rejected and changes nothing.
+      await expect(
+        api.canvases.save({
+          canvasId: c!.id,
+          items: [note("from B")],
+          baseVersion: 0,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      const got = await api.canvases.get({ canvasId: c!.id });
+      expect(got.canvas.version).toBe(1);
+      expect(got.items.map((i) => i.content)).toEqual(["from A"]);
+
+      // Clients that don't send a version keep last-write-wins.
+      const legacy = await api.canvases.save({
+        canvasId: c!.id,
+        items: [note("legacy")],
+      });
+      expect(legacy.version).toBe(2);
+
+      // Viewport changes don't bump the version.
+      await api.canvases.saveViewport({
+        canvasId: c!.id,
+        viewportX: 5,
+        viewportY: 5,
+        zoom: 1,
+      });
+      expect((await api.canvases.get({ canvasId: c!.id })).canvas.version).toBe(
+        2,
+      );
+    });
+  });
+
+  describe("API key scopes", () => {
+    // An API-key caller acting as the first seeded user.
+    async function keyCaller(
+      { db, apiCallers }: CustomTestContext,
+      scopes: ZApiKeyScope[],
+    ) {
+      const { id } = await apiCallers[0].users.whoami();
+      return getApiCaller(db, id, undefined, "user", {
+        type: "apiKey",
+        keyId: "key",
+        scopes,
+      });
+    }
+
+    test<CustomTestContext>("bookmark-only keys can't use canvases", async (ctx) => {
+      const canvas = await ctx.apiCallers[0].canvases.create({ name: "Mine" });
+      const api = await keyCaller(ctx, ["bookmarks:readwrite"]);
+
+      // Bookmark access is unchanged.
+      await expect(api.bookmarks.getBookmarks({})).resolves.toBeDefined();
+      await expect(api.canvases.list()).rejects.toThrow(/canvases:read/);
+      await expect(api.canvases.get({ canvasId: canvas!.id })).rejects.toThrow(
+        /canvases:read/,
+      );
+      await expect(
+        api.canvases.save({ canvasId: canvas!.id, items: [note("x")] }),
+      ).rejects.toThrow(/canvases:readwrite/);
+    });
+
+    test<CustomTestContext>("canvas-scoped keys", async (ctx) => {
+      const canvas = await ctx.apiCallers[0].canvases.create({ name: "Mine" });
+
+      const reader = await keyCaller(ctx, ["canvases:read"]);
+      expect((await reader.canvases.list()).map((c) => c.id)).toEqual([
+        canvas!.id,
+      ]);
+      await expect(
+        reader.canvases.save({ canvasId: canvas!.id, items: [note("x")] }),
+      ).rejects.toThrow(/canvases:readwrite/);
+      // A canvas scope doesn't open up bookmarks.
+      await expect(reader.bookmarks.getBookmarks({})).rejects.toThrow(
+        /bookmarks:read/,
+      );
+
+      const writer = await keyCaller(ctx, ["canvases:readwrite"]);
+      await writer.canvases.save({ canvasId: canvas!.id, items: [note("x")] });
+      expect(
+        (await writer.canvases.get({ canvasId: canvas!.id })).items,
+      ).toHaveLength(1);
+    });
+
+    test<CustomTestContext>("full-access keys can use canvases", async (ctx) => {
+      const api = await keyCaller(ctx, ["fullaccess"]);
+      const canvas = await api.canvases.create({ name: "Full" });
+      await api.canvases.save({ canvasId: canvas!.id, items: [note("x")] });
+      expect((await api.canvases.list()).map((c) => c.id)).toEqual([
+        canvas!.id,
+      ]);
+    });
   });
 });
