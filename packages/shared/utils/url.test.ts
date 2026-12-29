@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { isAllowedBookmarkUrl, setUrlHostnameFromResolvedAddress } from "./url";
+import {
+  bookmarkUrlLookupCandidates,
+  isAllowedBookmarkUrl,
+  normalizeBookmarkUrl,
+  setUrlHostnameFromResolvedAddress,
+} from "./url";
 
 describe("setUrlHostnameFromResolvedAddress", () => {
   it("sets IPv4 addresses as URL hostnames", () => {
@@ -65,5 +70,90 @@ describe("isAllowedBookmarkUrl", () => {
   it("rejects strings that are not URLs", () => {
     expect(isAllowedBookmarkUrl("not a url")).toBe(false);
     expect(isAllowedBookmarkUrl("")).toBe(false);
+  });
+});
+
+describe("normalizeBookmarkUrl", () => {
+  const same = (a: string, b: string) =>
+    expect(normalizeBookmarkUrl(a)).toBe(normalizeBookmarkUrl(b));
+  const different = (a: string, b: string) =>
+    expect(normalizeBookmarkUrl(a)).not.toBe(normalizeBookmarkUrl(b));
+
+  it("ignores plain fragments", () => {
+    expect(normalizeBookmarkUrl("https://a.com/x#section")).toBe(
+      "https://a.com/x",
+    );
+    same("https://a.com/x#", "https://a.com/x");
+    same("https://a.com/x?q=1#top", "https://a.com/x?q=1");
+  });
+
+  it("keeps route fragments", () => {
+    expect(normalizeBookmarkUrl("https://a.com/app#/settings")).toBe(
+      "https://a.com/app#/settings",
+    );
+    different("https://a.com/app#/settings", "https://a.com/app#/profile");
+    different("https://a.com/app#!/inbox", "https://a.com/app");
+    same("https://a.com/app/#/settings", "https://a.com/app#/settings");
+  });
+
+  it("ignores a trailing slash on non-root paths", () => {
+    same("https://a.com/x/", "https://a.com/x");
+    same("https://a.com/x/?q=1", "https://a.com/x?q=1");
+    same("https://a.com", "https://a.com/");
+    expect(normalizeBookmarkUrl("https://a.com")).toBe("https://a.com/");
+  });
+
+  it("ignores scheme and host case and default ports", () => {
+    same("HTTPS://Example.COM/x", "https://example.com/x");
+    same("https://a.com:443/x", "https://a.com/x");
+    same("http://a.com:80/x", "http://a.com/x");
+    same("  https://a.com/x  ", "https://a.com/x");
+  });
+
+  it("keeps everything that can change the page", () => {
+    different("https://a.com/X", "https://a.com/x");
+    different("https://a.com/x?id=1", "https://a.com/x?id=2");
+    different("https://a.com/x?a=1&b=2", "https://a.com/x?b=2&a=1");
+    different("https://a.com/x?utm_source=foo", "https://a.com/x");
+    different("https://www.a.com/x", "https://a.com/x");
+    different("http://a.com/x", "https://a.com/x");
+    different("https://a.com:8443/x", "https://a.com/x");
+    different("https://a.com/x//", "https://a.com/x");
+  });
+
+  it("returns null for invalid or non-http URLs", () => {
+    expect(normalizeBookmarkUrl("not a url")).toBeNull();
+    expect(normalizeBookmarkUrl("ftp://a.com/x")).toBeNull();
+    expect(normalizeBookmarkUrl("javascript:alert(1)")).toBeNull();
+  });
+});
+
+describe("bookmarkUrlLookupCandidates", () => {
+  it("covers slash and fragment variants of the input", () => {
+    expect(bookmarkUrlLookupCandidates("https://A.com/x#top")).toEqual({
+      exact: ["https://A.com/x#top", "https://a.com/x", "https://a.com/x/"],
+      fragmentPrefixes: ["https://a.com/x#", "https://a.com/x/#"],
+    });
+  });
+
+  it("looks up route fragments exactly", () => {
+    expect(bookmarkUrlLookupCandidates("https://a.com/app#/s")).toEqual({
+      exact: ["https://a.com/app#/s", "https://a.com/app/#/s"],
+      fragmentPrefixes: [],
+    });
+  });
+
+  it("covers the root with and without its slash", () => {
+    expect(bookmarkUrlLookupCandidates("https://a.com/")).toEqual({
+      exact: ["https://a.com/", "https://a.com"],
+      fragmentPrefixes: ["https://a.com/#", "https://a.com#"],
+    });
+  });
+
+  it("falls back to the raw string for invalid URLs", () => {
+    expect(bookmarkUrlLookupCandidates(" nope ")).toEqual({
+      exact: [" nope ", "nope"],
+      fragmentPrefixes: [],
+    });
   });
 });
