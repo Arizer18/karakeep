@@ -589,6 +589,54 @@ export const bookmarkLists = sqliteTable(
   ],
 );
 
+export const visualCanvases = sqliteTable(
+  "visualCanvases",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text("userId")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    viewportX: real("viewportX").notNull().default(0),
+    viewportY: real("viewportY").notNull().default(0),
+    zoom: real("zoom").notNull().default(1),
+    createdAt: createdAtField(),
+  },
+  (c) => [index("visualCanvases_userId_idx").on(c.userId)],
+);
+
+export const visualCanvasItems = sqliteTable(
+  "visualCanvasItems",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    canvasId: text("canvasId")
+      .notNull()
+      .references(() => visualCanvases.id, { onDelete: "cascade" }),
+    bookmarkId: text("bookmarkId").references(() => bookmarks.id, {
+      onDelete: "cascade",
+    }),
+    kind: text("kind", { enum: ["bookmark", "note"] }).notNull(),
+    x: real("x").notNull().default(80),
+    y: real("y").notNull().default(80),
+    width: real("width").notNull().default(260),
+    height: real("height").notNull().default(200),
+    content: text("content").notNull().default(""),
+    // Stacking order within the canvas: higher values render on top.
+    sortOrder: integer("sortOrder").notNull().default(0),
+  },
+  (i) => [
+    index("visualCanvasItems_canvasId_sortOrder_idx").on(
+      i.canvasId,
+      i.sortOrder,
+    ),
+    index("visualCanvasItems_bookmarkId_idx").on(i.bookmarkId),
+  ],
+);
+
 export const bookmarksInLists = sqliteTable(
   "bookmarksInLists",
   {

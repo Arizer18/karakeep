@@ -694,6 +694,34 @@
       "when": 1795962523563,
       "tag": "0098_import_staging_session_status_created_at_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "6",
+      "when": 1797949860503,
+      "tag": "0099_add_visual_canvases",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "6",
+      "when": 1797950460524,
+      "tag": "0100_persist_canvas_viewport",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "6",
+      "when": 1798472395833,
+      "tag": "0101_add_visual_canvas_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "6",
+      "when": 1798533005683,
+      "tag": "0102_add_canvas_item_sort_order",
+      "breakpoints": true
     }
   ]
 }
