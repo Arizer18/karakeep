@@ -53,9 +53,11 @@ import type { CanvasItem, ItemPointerAction } from "./CanvasItemView";
 import type { CanvasSaveHandlers, CanvasView } from "./canvasSaveQueue";
 import BookmarkPickerDialog from "./BookmarkPickerDialog";
 import { getBookmarkPreview } from "./bookmarkPreview";
+import { sendKeepaliveSave } from "./canvasKeepaliveSave";
 import CanvasItemView from "./CanvasItemView";
 import CanvasNameDialog from "./CanvasNameDialog";
 import { createCanvasSaveQueue } from "./canvasSaveQueue";
+import { useCanvasLeaveGuard } from "./useCanvasLeaveGuard";
 
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 4;
@@ -140,7 +142,10 @@ export default function CanvasWorkspace() {
   // created once and also runs from unmount and pagehide.
   const saveHandlers = useRef<CanvasSaveHandlers | null>(null);
   saveHandlers.current = {
-    saveItems: saveMutation.mutateAsync,
+    // Saves made while leaving the page go out with keepalive when they fit.
+    saveItems: (input, { keepalive }) =>
+      (keepalive && sendKeepaliveSave(input)) ||
+      saveMutation.mutateAsync(input),
     saveViewport: saveViewportMutation.mutateAsync,
     onSaving: () => setStatus("saving"),
     onSaved: (canvasId) => {
@@ -226,27 +231,11 @@ export default function CanvasWorkspace() {
   // Debounced autosave.
   useEffect(() => {
     if (!hydrated || !queue.isDirty()) return;
-    const timer = window.setTimeout(flush, SAVE_DELAY_MS);
+    const timer = window.setTimeout(() => void flush(), SAVE_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [hydrated, items, view, flush, queue]);
 
-  // Don't lose the last edits when leaving the page. A save started while the
-  // page unloads may never reach the server, so the browser asks first.
-  useEffect(() => {
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (!queue.hasUnsavedItems()) return;
-      void flush();
-      e.preventDefault();
-    };
-    const onPageHide = () => void flush();
-    window.addEventListener("beforeunload", onBeforeUnload);
-    window.addEventListener("pagehide", onPageHide);
-    return () => {
-      window.removeEventListener("beforeunload", onBeforeUnload);
-      window.removeEventListener("pagehide", onPageHide);
-      void flush();
-    };
-  }, [flush, queue]);
+  useCanvasLeaveGuard(queue);
 
   const updateItems = useCallback(
     (fn: (prev: CanvasItem[]) => CanvasItem[]) => {

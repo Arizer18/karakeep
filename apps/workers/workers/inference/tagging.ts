@@ -10,6 +10,9 @@ import type {
 import type { ZTagStyle } from "@karakeep/shared/types/users";
 import { db } from "@karakeep/db";
 import {
+  assets,
+  AssetTypes,
+  bookmarkLinks,
   bookmarks,
   bookmarkTags,
   customPrompts,
@@ -43,6 +46,21 @@ import { buildImpersonatingTRPCClient } from "../../trpc";
  * The maximum length of the relevant tag names to avoid bloating the inference context.
  */
 const RELEVANT_TAG_TRUNCATE_LENGTH = 1000;
+
+/**
+ * Link images sent to the image model when INFERENCE_TAG_LINK_IMAGES is on.
+ * Banner images are preferred over screenshots (in this order).
+ */
+const LINK_IMAGE_ASSET_TYPES = [
+  AssetTypes.LINK_BANNER_IMAGE,
+  AssetTypes.LINK_SCREENSHOT,
+] as const;
+const LINK_IMAGE_CONTENT_TYPES: ReadonlySet<string> = new Set([
+  ASSET_TYPES.IMAGE_JPEG,
+  ASSET_TYPES.IMAGE_PNG,
+  ASSET_TYPES.IMAGE_WEBP,
+]);
+const LINK_IMAGE_MAX_SIZE_BYTES = 5 * 1024 * 1024;
 
 const openAIResponseSchema = z.object({
   tags: z.array(z.string()),
@@ -190,6 +208,122 @@ async function inferTagsFromImage(
   );
 }
 
+interface LinkImage {
+  assetId: string;
+  contentType: string;
+  base64: string;
+}
+
+/**
+ * Loads the cached banner image (or screenshot) of a link bookmark for
+ * tagging. Returns null if there's no usable image, so the caller falls back
+ * to text-only tagging.
+ */
+async function loadLinkImage(
+  jobId: string,
+  bookmarkId: string,
+  userId: string,
+): Promise<LinkImage | null> {
+  const candidates = await db.query.assets.findMany({
+    where: and(
+      eq(assets.bookmarkId, bookmarkId),
+      inArray(assets.assetType, [...LINK_IMAGE_ASSET_TYPES]),
+    ),
+    columns: { id: true, assetType: true, contentType: true, size: true },
+  });
+  candidates.sort(
+    (a, b) =>
+      LINK_IMAGE_ASSET_TYPES.indexOf(
+        a.assetType as (typeof LINK_IMAGE_ASSET_TYPES)[number],
+      ) -
+      LINK_IMAGE_ASSET_TYPES.indexOf(
+        b.assetType as (typeof LINK_IMAGE_ASSET_TYPES)[number],
+      ),
+  );
+
+  for (const candidate of candidates) {
+    if (
+      (candidate.contentType &&
+        !LINK_IMAGE_CONTENT_TYPES.has(candidate.contentType)) ||
+      candidate.size > LINK_IMAGE_MAX_SIZE_BYTES
+    ) {
+      continue;
+    }
+    try {
+      const { asset, metadata } = await readAsset({
+        userId,
+        assetId: candidate.id,
+      });
+      if (
+        !LINK_IMAGE_CONTENT_TYPES.has(metadata.contentType) ||
+        asset.length > LINK_IMAGE_MAX_SIZE_BYTES
+      ) {
+        continue;
+      }
+      return {
+        assetId: candidate.id,
+        contentType: metadata.contentType,
+        base64: asset.toString("base64"),
+      };
+    } catch (e) {
+      logger.warn(
+        `[inference][${jobId}] Failed to read ${candidate.assetType} asset "${candidate.id}" of bookmark "${bookmarkId}": ${e}`,
+      );
+    }
+  }
+  return null;
+}
+
+async function inferTagsFromLinkImage(
+  jobId: string,
+  bookmark: NonNullable<Awaited<ReturnType<typeof fetchBookmark>>>,
+  link: typeof bookmarkLinks.$inferSelect,
+  image: LinkImage,
+  inferenceClient: InferenceClient,
+  abortSignal: AbortSignal,
+  tagStyle: ZTagStyle,
+  inferredTagLang: string,
+  curatedTags?: string[],
+  potentialRelevantTags?: string[],
+): Promise<InferenceResponse> {
+  const content =
+    (await Bookmark.getBookmarkPlainTextContent(link, bookmark.userId)) ?? "";
+  // A rough character budget: the image carries most of the signal and
+  // INFERENCE_CONTEXT_LENGTH is in tokens (~4 chars each for English).
+  const maxContentChars = serverConfig.inference.contextLength * 2;
+  const prompt = `${buildImagePrompt(
+    inferredTagLang,
+    await fetchCustomPrompts(bookmark.userId, "images"),
+    tagStyle,
+    curatedTags,
+    potentialRelevantTags,
+  )}
+The image is a preview of the saved web page described below. Use the page details together with the image:
+<PAGE_DETAILS>
+URL: ${link.url}
+Title: ${link.title ?? ""}
+Description: ${link.description ?? ""}
+Content: ${content.replace(/(\s){10,}/g, "$1").slice(0, maxContentChars)}
+</PAGE_DETAILS>`;
+
+  logger.info(
+    `[inference][${jobId}] Tagging link "${bookmark.id}" with its image asset "${image.assetId}"`,
+  );
+  addLogFields<"inferenceWorker.run">({
+    "inference.model": serverConfig.inference.imageModel,
+    "inference.prompt.size": Buffer.byteLength(prompt, "utf8"),
+  });
+  return inferenceClient.inferFromImage(
+    prompt,
+    image.contentType,
+    image.base64,
+    {
+      schema: openAIResponseSchema,
+      abortSignal,
+    },
+  );
+}
+
 async function fetchCustomPrompts(
   userId: string,
   appliesTo: "text" | "images",
@@ -304,7 +438,24 @@ async function inferTags(
   });
 
   let response: InferenceResponse | null;
-  if (bookmark.link || bookmark.text) {
+  const linkImage =
+    bookmark.link && serverConfig.inference.tagLinkImages
+      ? await loadLinkImage(jobId, bookmark.id, bookmark.userId)
+      : null;
+  if (bookmark.link && linkImage) {
+    response = await inferTagsFromLinkImage(
+      jobId,
+      bookmark,
+      bookmark.link,
+      linkImage,
+      inferenceClient,
+      abortSignal,
+      tagStyle,
+      inferredTagLang,
+      curatedTags,
+      potentialRelevantTags,
+    );
+  } else if (bookmark.link || bookmark.text) {
     response = await inferTagsFromText(
       bookmark,
       inferenceClient,
