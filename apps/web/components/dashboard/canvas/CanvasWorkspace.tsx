@@ -145,6 +145,8 @@ export default function CanvasWorkspace() {
   const [hydratedFor, setHydratedFor] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [status, setStatus] = useState<SaveStatus>("idle");
+  // The conflict is about edits recovered from a closed tab, not a live one.
+  const [recovered, setRecovered] = useState(false);
   const [resolving, setResolving] = useState(false);
   // Identifies this tab's local drafts.
   const [tabId] = useState(newKey);
@@ -192,7 +194,9 @@ export default function CanvasWorkspace() {
       setStatus("idle");
     },
     onConflict: (canvasId) => {
-      if (latest.current.boardId === canvasId) setStatus("conflict");
+      if (latest.current.boardId !== canvasId) return;
+      setRecovered(false);
+      setStatus("conflict");
     },
     saveDraft: (canvasId, draft) =>
       writeCanvasDraft(window.localStorage, tabId, canvasId, draft),
@@ -263,6 +267,7 @@ export default function CanvasWorkspace() {
     setFocusKey(null);
     setPendingSwitch(null);
     queue.reset(data.canvas.version, restored);
+    setRecovered(!!restored && queue.isConflict());
     setStatus(queue.isConflict() ? "conflict" : "idle");
     setHydratedFor(boardId);
   }, [boardId, boardQ.data, boardQ.isFetching, hydratedFor, queue, switching]);
@@ -725,7 +730,9 @@ export default function CanvasWorkspace() {
         : status === "error"
           ? t("canvases.save_failed")
           : status === "conflict"
-            ? t("canvases.conflict")
+            ? recovered
+              ? t("canvases.recovered_changes")
+              : t("canvases.conflict")
             : "";
 
   return (

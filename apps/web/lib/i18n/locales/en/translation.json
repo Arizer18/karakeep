@@ -1926,6 +1926,7 @@
     "api_key_scope_label": "Canvases",
     "api_key_scope_description": "Access canvases, their notes and layout.",
     "conflict": "Changed in another tab or device",
+    "recovered_changes": "Recovered unsaved changes",
     "reload": "Reload",
     "keep_mine": "Keep mine"
   }
