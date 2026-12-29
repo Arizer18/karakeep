@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { useTranslation } from "@/lib/i18n/client";
 import { cn } from "@/lib/utils";
@@ -28,6 +29,7 @@ const toolButton =
 export default function CanvasItemView({
   item,
   selected,
+  autoFocus,
   preview,
   previewMissing,
   onPointerAction,
@@ -36,6 +38,7 @@ export default function CanvasItemView({
 }: {
   item: CanvasItem;
   selected: boolean;
+  autoFocus?: boolean;
   preview: BookmarkPreview | undefined;
   previewMissing: boolean;
   onPointerAction: (e: React.PointerEvent, action: ItemPointerAction) => void;
@@ -44,6 +47,13 @@ export default function CanvasItemView({
 }) {
   const { t } = useTranslation();
   const isNote = item.kind === "note";
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Focus a new note so typing goes into it, not to page shortcuts like
+  // Backspace (which removes the selected item). Don't scroll the canvas.
+  useEffect(() => {
+    if (autoFocus) textareaRef.current?.focus({ preventScroll: true });
+  }, [autoFocus]);
 
   return (
     <div
@@ -74,6 +84,7 @@ export default function CanvasItemView({
             <GripHorizontal className="size-4" />
           </div>
           <textarea
+            ref={textareaRef}
             aria-label={t("common.note")}
             className="min-h-0 w-full flex-1 resize-none bg-transparent px-4 pb-4 text-sm leading-relaxed text-stone-900 outline-none placeholder:text-stone-900/40 dark:text-amber-50 dark:placeholder:text-amber-50/40"
             value={item.content}

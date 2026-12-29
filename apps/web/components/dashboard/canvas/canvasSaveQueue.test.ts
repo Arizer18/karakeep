@@ -169,4 +169,51 @@ describe("createCanvasSaveQueue", () => {
     expect(await pending).toBe(true);
     expect(queue.isDirty()).toBe(false);
   });
+
+  it("tracks item edits until the server has them (regression)", async () => {
+    // Guards a reload or tab close while a note edit is unsaved.
+    const { handlers, queue } = setup();
+    const slow = deferred();
+    vi.mocked(handlers.saveItems).mockReturnValueOnce(slow.promise);
+
+    expect(queue.hasUnsavedItems()).toBe(false);
+    queue.markItemsDirty(); // typed, debounce not fired yet
+    expect(queue.hasUnsavedItems()).toBe(true);
+    const pending = queue.flush();
+    expect(queue.isDirty()).toBe(false);
+    expect(queue.hasUnsavedItems()).toBe(true); // still being sent
+    slow.resolve();
+    await pending;
+    expect(queue.hasUnsavedItems()).toBe(false);
+
+    // Panning or zooming alone doesn't count as unsaved work.
+    queue.markViewDirty();
+    expect(queue.hasUnsavedItems()).toBe(false);
+  });
+
+  it("an items save is done even if the view changed meanwhile (regression)", async () => {
+    // The status used to stay on "Saving…" after a pan during a save.
+    const { handlers, queue } = setup();
+    const slow = deferred();
+    vi.mocked(handlers.saveItems).mockReturnValueOnce(slow.promise);
+    let unsavedWhenSaved: boolean | undefined;
+    vi.mocked(handlers.onSaved).mockImplementation(() => {
+      unsavedWhenSaved = queue.hasUnsavedItems();
+    });
+
+    queue.markItemsDirty();
+    const pending = queue.flush();
+    queue.markViewDirty(); // the user pans while the save is in flight
+    slow.resolve();
+    await pending;
+    expect(unsavedWhenSaved).toBe(false);
+  });
+
+  it("a failed items save still counts as unsaved", async () => {
+    const { handlers, queue } = setup();
+    vi.mocked(handlers.saveItems).mockRejectedValueOnce(new Error("offline"));
+    queue.markItemsDirty();
+    expect(await queue.flush()).toBe(false);
+    expect(queue.hasUnsavedItems()).toBe(true);
+  });
 });

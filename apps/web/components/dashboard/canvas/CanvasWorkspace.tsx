@@ -118,7 +118,17 @@ export default function CanvasWorkspace() {
   const [createOpen, setCreateOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [switching, setSwitching] = useState(false);
+  // A canvas switch lasts until the URL points at the new canvas.
+  const [pendingSwitch, setPendingSwitch] = useState<{
+    from: string;
+    to: string;
+  } | null>(null);
+  const switching =
+    !!pendingSwitch &&
+    pendingSwitch.from === boardId &&
+    requestedId !== pendingSwitch.to;
+  // A note just added with "Add note", so typing goes straight into it.
+  const [focusKey, setFocusKey] = useState<string | null>(null);
 
   const surfaceRef = useRef<HTMLDivElement>(null);
   const interaction = useRef<Interaction | null>(null);
@@ -138,7 +148,8 @@ export default function CanvasWorkspace() {
         queryKey: api.canvases.get.queryKey({ canvasId }),
         refetchType: "none",
       });
-      if (latest.current.boardId === canvasId && !queue.isDirty()) {
+      // Viewport changes don't count: only item edits make it "Saving…".
+      if (latest.current.boardId === canvasId && !queue.hasUnsavedItems()) {
         setStatus("saved");
       }
     },
@@ -177,7 +188,9 @@ export default function CanvasWorkspace() {
       hydratedFor === boardId ||
       !data ||
       data.canvas.id !== boardId ||
-      boardQ.isFetching
+      boardQ.isFetching ||
+      // Leaving this canvas: don't reload it from (stale) cache meanwhile.
+      switching
     ) {
       return;
     }
@@ -199,10 +212,12 @@ export default function CanvasWorkspace() {
       zoom: data.canvas.zoom,
     });
     setSelectedKey(null);
+    setFocusKey(null);
+    setPendingSwitch(null);
     setStatus("idle");
     queue.reset();
     setHydratedFor(boardId);
-  }, [boardId, boardQ.data, boardQ.isFetching, hydratedFor, queue]);
+  }, [boardId, boardQ.data, boardQ.isFetching, hydratedFor, queue, switching]);
 
   const hydrated = !!boardId && hydratedFor === boardId;
 
@@ -215,20 +230,29 @@ export default function CanvasWorkspace() {
     return () => window.clearTimeout(timer);
   }, [hydrated, items, view, flush, queue]);
 
-  // Don't lose the last edits when leaving the page.
+  // Don't lose the last edits when leaving the page. A save started while the
+  // page unloads may never reach the server, so the browser asks first.
   useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!queue.hasUnsavedItems()) return;
+      void flush();
+      e.preventDefault();
+    };
     const onPageHide = () => void flush();
+    window.addEventListener("beforeunload", onBeforeUnload);
     window.addEventListener("pagehide", onPageHide);
     return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
       window.removeEventListener("pagehide", onPageHide);
       void flush();
     };
-  }, [flush]);
+  }, [flush, queue]);
 
   const updateItems = useCallback(
     (fn: (prev: CanvasItem[]) => CanvasItem[]) => {
       queue.markItemsDirty();
       setItems(fn);
+      setStatus((s) => (s === "error" ? s : "saving"));
     },
     [queue],
   );
@@ -244,10 +268,12 @@ export default function CanvasWorkspace() {
   // with the edits intact; the status shows a retry button.
   const selectBoard = async (id: string) => {
     if (id === boardId || switching) return;
-    setSwitching(true);
+    setPendingSwitch({ from: boardId, to: id });
     const saved = await queue.settle();
-    setSwitching(false);
-    if (!saved) return;
+    if (!saved) {
+      setPendingSwitch(null);
+      return;
+    }
     setHydratedFor(null);
     const params = new URLSearchParams(searchParams.toString());
     params.set("canvas", id);
@@ -399,6 +425,7 @@ export default function CanvasWorkspace() {
       },
     ]);
     setSelectedKey(key);
+    setFocusKey(key);
   };
 
   const removeItem = useCallback(
@@ -754,6 +781,7 @@ export default function CanvasWorkspace() {
                   key={item.key}
                   item={item}
                   selected={selectedKey === item.key}
+                  autoFocus={focusKey === item.key}
                   preview={p?.preview}
                   previewMissing={!!p?.missing}
                   onPointerAction={(e, action) =>

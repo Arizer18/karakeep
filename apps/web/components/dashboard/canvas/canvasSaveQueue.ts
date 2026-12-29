@@ -40,9 +40,12 @@ export function createCanvasSaveQueue(
   let itemsDirty = false;
   let viewDirty = false;
   let failed = false;
+  let itemSavesInFlight = 0;
   let chain: Promise<unknown> = Promise.resolve();
 
   const isDirty = () => itemsDirty || viewDirty;
+  // Item edits that aren't on the server yet: pending or still being sent.
+  const hasUnsavedItems = () => itemsDirty || itemSavesInFlight > 0;
 
   /** Queue saves for any dirty state; resolves false if the items save failed. */
   const flush = (): Promise<boolean> => {
@@ -55,13 +58,16 @@ export function createCanvasSaveQueue(
         canvasId,
         items: items.map(({ key: _key, ...item }) => item),
       };
+      itemSavesInFlight++;
       handlers.onSaving();
       chain = chain.then(async () => {
         try {
           await handlers.saveItems(payload);
+          itemSavesInFlight--;
           failed = false;
           handlers.onSaved(canvasId);
         } catch (e) {
+          itemSavesInFlight--;
           // Keep the edits pending, unless the canvas was deleted meanwhile.
           if (getSnapshot().canvasId === canvasId) {
             itemsDirty = true;
@@ -96,6 +102,7 @@ export function createCanvasSaveQueue(
       viewDirty = true;
     },
     isDirty,
+    hasUnsavedItems,
     /** Forget pending state, e.g. after loading a canvas or deleting it. */
     reset: () => {
       itemsDirty = false;
