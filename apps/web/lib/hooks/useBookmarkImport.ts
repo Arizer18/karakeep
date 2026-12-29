@@ -46,11 +46,13 @@ export function useBookmarkImport() {
       file,
       source,
       parsed,
+      sessionMessage,
     }: {
       file: File;
       source: ImportSource;
       /** The file already parsed by the caller, so it isn't parsed twice. */
       parsed?: ParsedImportFile;
+      sessionMessage?: string;
     }) => {
       // Clear any previous quota error
       setQuotaError(null);
@@ -86,6 +88,7 @@ export function useBookmarkImport() {
           file,
           source,
           rootListName: t("settings.import.imported_bookmarks"),
+          sessionMessage,
           deps: {
             createImportSession,
             createList,

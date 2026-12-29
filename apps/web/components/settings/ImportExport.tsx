@@ -38,7 +38,7 @@ import {
 
 import { Label } from "../ui/label";
 import type { ImportPreviewData } from "./ImportPreview";
-import { ImportPreview } from "./ImportPreview";
+import { ImportPreview, useNotImportedLines } from "./ImportPreview";
 import { ImportSessionsSection } from "./ImportSessionsSection";
 import {
   SettingsFormFooter,
@@ -329,12 +329,27 @@ function ImportSection() {
     });
   };
 
+  const notImportedLines = useNotImportedLines();
   const onImport = () => {
     if (!preview) return;
     const { file, source, parsed } = preview;
+    const notImported = notImportedLines(preview);
     setPreview(null);
     // Any failure has already been reported by the hook.
-    runUploadBookmarkFile({ file, source, parsed }).catch(() => undefined);
+    runUploadBookmarkFile({
+      file,
+      source,
+      parsed,
+      // So the session's report also says what wasn't imported.
+      sessionMessage:
+        notImported.length > 0
+          ? // The server keeps at most 2000 characters.
+            `${t("settings.import.preview_not_imported")}: ${notImported.join("; ")}`.slice(
+              0,
+              2000,
+            )
+          : undefined,
+    }).catch(() => undefined);
   };
 
   const providers = useMemo(() => {

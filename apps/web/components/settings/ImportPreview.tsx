@@ -20,21 +20,9 @@ export interface ImportPreviewData {
 
 const MAX_LISTS_SHOWN = 3;
 
-/** What an import will add, shown before anything is staged. */
-export function ImportPreview({
-  preview,
-  onImport,
-  onCancel,
-}: {
-  preview: ImportPreviewData;
-  onImport: () => void;
-  onCancel: () => void;
-}) {
-  const { t, i18n } = useTranslation();
-  const { summary, ignoredFiles } = preview;
-  const formatDate = (seconds: number) =>
-    formatLocalDate(new Date(seconds * 1000), "PP", i18n.language);
-
+/** What the export held that won't be imported, one line per reason. */
+export function useNotImportedLines() {
+  const { t } = useTranslation();
   const skippedLine = (reason: ImportSkipReason, count: number) =>
     reason === "missing_link"
       ? t("settings.import.skipped_missing_link", { count })
@@ -56,12 +44,30 @@ export function ImportPreview({
         return t("settings.import.ignored_invalid_file", { name });
     }
   };
-  const notImported = [
+  return ({ summary, ignoredFiles }: ImportPreviewData) => [
     ...Object.entries(summary.skipped)
       .filter(([, count]) => count > 0)
       .map(([reason, count]) => skippedLine(reason as ImportSkipReason, count)),
     ...ignoredFiles.map(ignoredLine),
   ];
+}
+
+/** What an import will add, shown before anything is staged. */
+export function ImportPreview({
+  preview,
+  onImport,
+  onCancel,
+}: {
+  preview: ImportPreviewData;
+  onImport: () => void;
+  onCancel: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const { summary } = preview;
+  const formatDate = (seconds: number) =>
+    formatLocalDate(new Date(seconds * 1000), "PP", i18n.language);
+
+  const notImported = useNotImportedLines()(preview);
 
   const shownLists = summary.lists.slice(0, MAX_LISTS_SHOWN).join(", ");
   const moreLists = summary.lists.length - MAX_LISTS_SHOWN;
