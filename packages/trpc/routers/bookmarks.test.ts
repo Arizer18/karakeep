@@ -2161,6 +2161,160 @@ describe("Bookmark Routes", () => {
     });
   });
 
+  describe("link dedup on create", () => {
+    const createLink = (api: APICallerType["bookmarks"], url: string) =>
+      api.createBookmark({ url, type: BookmarkTypes.LINK });
+
+    test.for([
+      [
+        "trailing slash",
+        "https://example.com/dedup",
+        "https://example.com/dedup/",
+      ],
+      [
+        "removed trailing slash",
+        "https://example.com/dedup/",
+        "https://example.com/dedup",
+      ],
+      [
+        "fragment",
+        "https://example.com/dedup",
+        "https://example.com/dedup#section",
+      ],
+      [
+        "stored fragment",
+        "https://example.com/dedup#intro",
+        "https://example.com/dedup",
+      ],
+      [
+        "scheme and host case",
+        "https://example.com/dedup",
+        "HTTPS://Example.COM/dedup",
+      ],
+      [
+        "default port",
+        "https://example.com/dedup",
+        "https://example.com:443/dedup",
+      ],
+      ["root without slash", "https://example.com/", "https://example.com"],
+      [
+        "slash before query",
+        "https://example.com/dedup?id=1",
+        "https://example.com/dedup/?id=1",
+      ],
+      [
+        "same route fragment",
+        "https://example.com/app#/a",
+        "https://example.com/app/#/a",
+      ],
+      [
+        "surrounding whitespace",
+        "https://example.com/dedup",
+        " https://example.com/dedup ",
+      ],
+    ] as const)("dedups %s", async ([_name, first, second], context) => {
+      const { apiCallers } = context as unknown as CustomTestContext;
+      const api = apiCallers[0].bookmarks;
+      const original = await createLink(api, first);
+      const again = await createLink(api, second);
+      expect(again.alreadyExists).toBe(true);
+      expect(again.id).toEqual(original.id);
+      // The stored URL is kept as first saved.
+      assert(again.content.type === BookmarkTypes.LINK);
+      expect(again.content.url).toEqual(first.trim());
+      expect((await api.checkUrl({ url: second })).bookmarkId).toEqual(
+        original.id,
+      );
+    });
+
+    test.for([
+      ["path case", "https://example.com/Page", "https://example.com/page"],
+      [
+        "query value",
+        "https://example.com/p?id=1",
+        "https://example.com/p?id=2",
+      ],
+      [
+        "tracking params",
+        "https://example.com/p",
+        "https://example.com/p?utm_source=x",
+      ],
+      ["www", "https://example.com/p", "https://www.example.com/p"],
+      ["scheme", "https://example.com/p", "http://example.com/p"],
+      [
+        "non-default port",
+        "https://example.com/p",
+        "https://example.com:8443/p",
+      ],
+      [
+        "route fragment",
+        "https://example.com/app#/a",
+        "https://example.com/app#/b",
+      ],
+      [
+        "route vs plain",
+        "https://example.com/app",
+        "https://example.com/app#/b",
+      ],
+      [
+        "longer path",
+        "https://example.com/page",
+        "https://example.com/page-two",
+      ],
+    ] as const)(
+      "keeps %s distinct",
+      async ([_name, first, second], context) => {
+        const { apiCallers } = context as unknown as CustomTestContext;
+        const api = apiCallers[0].bookmarks;
+        const original = await createLink(api, first);
+        expect((await api.checkUrl({ url: second })).bookmarkId).toBeNull();
+        const other = await createLink(api, second);
+        expect(other.alreadyExists).toBe(false);
+        expect(other.id).not.toEqual(original.id);
+      },
+    );
+
+    test<CustomTestContext>("never dedups against other users", async ({
+      apiCallers,
+    }) => {
+      const api1 = apiCallers[0].bookmarks;
+      const api2 = apiCallers[1].bookmarks;
+      const mine = await createLink(api1, "https://example.com/shared/");
+
+      const theirs = await createLink(api2, "https://example.com/shared#x");
+      expect(theirs.alreadyExists).toBe(false);
+      expect(theirs.id).not.toEqual(mine.id);
+
+      const again = await createLink(api2, "https://example.com/shared");
+      expect(again.alreadyExists).toBe(true);
+      expect(again.id).toEqual(theirs.id);
+      expect(
+        (await api1.checkUrl({ url: "https://example.com/shared" })).bookmarkId,
+      ).toEqual(mine.id);
+    });
+
+    test<CustomTestContext>("prefers the exact stored URL", async ({
+      apiCallers,
+      db,
+    }) => {
+      const api = apiCallers[0].bookmarks;
+      const withSlash = await createLink(api, "https://example.com/both/");
+      // Older data can hold equivalent URLs; insert one bypassing dedup.
+      const plain = await createLink(api, "https://example.com/other");
+      await db
+        .update(bookmarkLinks)
+        .set({ url: "https://example.com/both" })
+        .where(eq(bookmarkLinks.id, plain.id));
+
+      expect(
+        (await api.checkUrl({ url: "https://example.com/both" })).bookmarkId,
+      ).toEqual(plain.id);
+      expect(
+        (await api.checkUrl({ url: "https://example.com/both/" })).bookmarkId,
+      ).toEqual(withSlash.id);
+    });
+  });
+
   describe("checkUrl", () => {
     test<CustomTestContext>("returns null for non-existent URL", async ({
       apiCallers,
@@ -2229,6 +2383,14 @@ describe("Bookmark Routes", () => {
       const result = await api.checkUrl({
         url: "https://example.com/page-two",
       });
+      expect(result.bookmarkId).toBeNull();
+    });
+
+    test<CustomTestContext>("returns null for an invalid URL", async ({
+      apiCallers,
+    }) => {
+      const api = apiCallers[0].bookmarks;
+      const result = await api.checkUrl({ url: "not a url" });
       expect(result.bookmarkId).toBeNull();
     });
 

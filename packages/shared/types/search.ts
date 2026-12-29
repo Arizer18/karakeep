@@ -14,6 +14,14 @@ const zListNameMatcher = z.object({
   inverse: z.boolean(),
 });
 
+// Matches bookmarks on any of the caller's canvases with this name
+// (case-insensitive; canvas names aren't unique).
+const zCanvasNameMatcher = z.object({
+  type: z.literal("canvasName"),
+  canvasName: z.string(),
+  inverse: z.boolean(),
+});
+
 const zRssFeedNameMatcher = z.object({
   type: z.literal("rssFeedName"),
   feedName: z.string(),
@@ -73,6 +81,11 @@ const zIsInListMatcher = z.object({
   inList: z.boolean(),
 });
 
+const zIsOnCanvasMatcher = z.object({
+  type: z.literal("onCanvas"),
+  onCanvas: z.boolean(),
+});
+
 const zTypeMatcher = z.object({
   type: z.literal("type"),
   typeName: z.enum([
@@ -116,6 +129,8 @@ const zNonRecursiveMatcher = z.union([
   zAgeMatcher,
   zIsTaggedMatcher,
   zIsInListMatcher,
+  zCanvasNameMatcher,
+  zIsOnCanvasMatcher,
   zTypeMatcher,
   zRssFeedNameMatcher,
   zBrokenLinksMatcher,
@@ -143,6 +158,8 @@ export const zMatcherSchema: z.ZodType<Matcher> = z.lazy(() => {
     zAgeMatcher,
     zIsTaggedMatcher,
     zIsInListMatcher,
+    zCanvasNameMatcher,
+    zIsOnCanvasMatcher,
     zTypeMatcher,
     zRssFeedNameMatcher,
     zBrokenLinksMatcher,

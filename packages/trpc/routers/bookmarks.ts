@@ -64,6 +64,10 @@ import {
 import type { ZBookmarkTags } from "@karakeep/shared/types/tags";
 import { ANCHOR_TEXT_MAX_LENGTH } from "@karakeep/shared/utils/reading-progress-dom";
 import { normalizeTagName } from "@karakeep/shared/utils/tag";
+import {
+  bookmarkUrlLookupCandidates,
+  normalizeBookmarkUrl,
+} from "@karakeep/shared/utils/url";
 import { getVectorStoreClient } from "@karakeep/shared/vectorStore";
 import { bookmarkCreationCounter } from "../stats";
 
@@ -96,20 +100,57 @@ const HYBRID_CANDIDATES_PER_SOURCE = MAX_NUM_BOOKMARKS_PER_PAGE;
  */
 const SEMANTIC_SCORE_THRESHOLD = 0.6;
 
-async function attemptToDedupLink(ctx: AuthedContext, url: string) {
-  const result = await ctx.db
-    .select({
-      id: bookmarkLinks.id,
-    })
+/**
+ * Finds the user's link bookmark whose URL is equivalent to `url` (see
+ * normalizeBookmarkUrl). Only exact strings and tight "<url>#..." ranges are
+ * looked up on bookmarkLinks_url_idx, so popular sites don't turn into scans
+ * across users.
+ */
+async function findLinkBookmarkIdByUrl(
+  ctx: AuthedContext,
+  url: string,
+): Promise<string | null> {
+  const { exact, fragmentPrefixes } = bookmarkUrlLookupCandidates(url);
+  const results = await ctx.db
+    .select({ id: bookmarkLinks.id, url: bookmarkLinks.url })
     .from(bookmarkLinks)
-    .leftJoin(bookmarks, eq(bookmarks.id, bookmarkLinks.id))
-    .where(and(eq(bookmarkLinks.url, url), eq(bookmarks.userId, ctx.user.id)));
+    .innerJoin(bookmarks, eq(bookmarks.id, bookmarkLinks.id))
+    .where(
+      and(
+        eq(bookmarks.userId, ctx.user.id),
+        or(
+          inArray(bookmarkLinks.url, exact),
+          ...fragmentPrefixes.map((prefix) =>
+            // "$" is the character after "#", so this is a LIKE 'prefix%'
+            // that SQLite can serve from the index.
+            and(
+              gte(bookmarkLinks.url, prefix),
+              lt(bookmarkLinks.url, `${prefix.slice(0, -1)}$`),
+            ),
+          ),
+        ),
+      ),
+    );
 
-  if (result.length == 0) {
+  const trimmed = url.trim();
+  const exactMatch = results.find((r) => r.url === trimmed);
+  if (exactMatch) {
+    return exactMatch.id;
+  }
+  const key = normalizeBookmarkUrl(url);
+  if (key === null) {
+    return null;
+  }
+  return results.find((r) => normalizeBookmarkUrl(r.url) === key)?.id ?? null;
+}
+
+async function attemptToDedupLink(ctx: AuthedContext, url: string) {
+  const id = await findLinkBookmarkIdByUrl(ctx, url);
+  if (!id) {
     return null;
   }
   return (
-    await Bookmark.fromId(ctx, result[0].id, /* includeContent: */ false)
+    await Bookmark.fromId(ctx, id, /* includeContent: */ false)
   ).asZBookmark();
 }
 
@@ -1211,49 +1252,7 @@ export const bookmarksAppRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
-      // Normalize and compare URLs (ignoring hash fragment and trailing slash)
-      function normalizeUrl(url: string): string {
-        const u = new URL(url);
-        u.hash = "";
-        let pathname = u.pathname;
-        if (pathname.endsWith("/") && pathname !== "/") {
-          pathname = pathname.slice(0, -1);
-        }
-        u.pathname = pathname;
-        return u.toString();
-      }
-
-      // Strip hash before querying so the prefix range can match
-      const normalizedInput = normalizeUrl(input.url);
-      // A range instead of LIKE so SQLite can use bookmarkLinks_url_idx.
-      // URL.toString() is ASCII, so bumping the last char is a safe upper bound.
-      const prefixEnd =
-        normalizedInput.slice(0, -1) +
-        String.fromCharCode(
-          normalizedInput.charCodeAt(normalizedInput.length - 1) + 1,
-        );
-
-      const results = await ctx.db
-        .select({ id: bookmarkLinks.id, url: bookmarkLinks.url })
-        .from(bookmarkLinks)
-        .leftJoin(bookmarks, eq(bookmarks.id, bookmarkLinks.id))
-        .where(
-          and(
-            eq(bookmarks.userId, ctx.user.id),
-            gte(bookmarkLinks.url, normalizedInput),
-            lt(bookmarkLinks.url, prefixEnd),
-          ),
-        );
-
-      if (results.length === 0) {
-        return { bookmarkId: null };
-      }
-
-      const exactMatch = results.find(
-        (r) => r.url && normalizeUrl(r.url) === normalizedInput,
-      );
-
-      return { bookmarkId: exactMatch?.id ?? null };
+      return { bookmarkId: await findLinkBookmarkIdByUrl(ctx, input.url) };
     }),
   getBookmarks: bookmarksProcedure
     .use(createBookmarksQueriedMiddleware())

@@ -5,6 +5,7 @@ import { useCallback, useMemo } from "react";
 import {
   Globe,
   History,
+  LayoutDashboard,
   ListTree,
   RssIcon,
   Sparkles,
@@ -42,6 +43,10 @@ const QUALIFIER_DESCRIPTIONS: Partial<
     description: "search.is_in_any_list",
     negated: "search.is_not_in_any_list",
   },
+  "is:oncanvas": {
+    description: "search.is_on_any_canvas",
+    negated: "search.is_not_on_any_canvas",
+  },
   "has:notes": {
     description: "search.has_notes",
     negated: "search.has_no_notes",
@@ -62,6 +67,9 @@ const QUALIFIER_DESCRIPTIONS: Partial<
   },
   "list:": {
     description: "search.is_in_list",
+  },
+  "canvas:": {
+    description: "search.is_on_canvas",
   },
   "after:": {
     description: "search.created_on_or_after",
@@ -86,6 +94,11 @@ const SUGGESTION_GROUPS: Record<
 > = {
   tag: { id: "tags", labelKey: "search.tags", Icon: TagIcon },
   list: { id: "lists", labelKey: "search.lists", Icon: ListTree },
+  canvas: {
+    id: "canvases",
+    labelKey: "search.canvases",
+    Icon: LayoutDashboard,
+  },
   feed: { id: "feeds", labelKey: "search.feeds", Icon: RssIcon },
   source: { id: "sources", labelKey: "search.is_from_source", Icon: Globe },
   qualifier: { id: "qualifiers", labelKey: "search.filters", Icon: Sparkles },

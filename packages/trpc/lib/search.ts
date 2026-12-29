@@ -29,6 +29,8 @@ import {
   rssFeedImportsTable,
   rssFeedsTable,
   tagsOnBookmarks,
+  visualCanvases,
+  visualCanvasItems,
 } from "@karakeep/db/schema";
 import { parseSearchQuery } from "@karakeep/shared/searchQueryParser";
 import { Matcher } from "@karakeep/shared/types/search";
@@ -181,6 +183,32 @@ export async function getBookmarksConditionFromMatcher(
           .from(bookmarksInLists)
           .where(eq(bookmarksInLists.bookmarkId, bookmarks.id)),
       );
+    }
+    case "canvasName":
+    case "onCanvas": {
+      // Probes the canvas items of each bookmark through the bookmarkId
+      // index, then the canvas by primary key to scope it to the caller.
+      // Note items have no bookmarkId, so they never match.
+      const onCanvas = db
+        .select()
+        .from(visualCanvasItems)
+        .innerJoin(
+          visualCanvases,
+          eq(visualCanvasItems.canvasId, visualCanvases.id),
+        )
+        .where(
+          and(
+            eq(visualCanvasItems.bookmarkId, bookmarks.id),
+            eq(visualCanvases.userId, userId),
+            matcher.type === "canvasName"
+              ? // Canvas names aren't unique: any canvas with the name counts.
+                sql`lower(${visualCanvases.name}) = lower(${matcher.canvasName})`
+              : undefined,
+          ),
+        );
+      const negate =
+        matcher.type === "canvasName" ? matcher.inverse : !matcher.onCanvas;
+      return negate ? notExists(onCanvas) : exists(onCanvas);
     }
     case "rssFeedName": {
       const matchingFeeds = await db
