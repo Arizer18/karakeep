@@ -108,8 +108,9 @@ export default function CanvasToolbar({
 
   const shell = cn(
     "absolute z-20 flex gap-1 rounded-2xl border bg-background/95 p-1 shadow-lg backdrop-blur",
-    // A bottom bar on phones, a vertical bar on the left otherwise.
-    "inset-x-2 bottom-2 overflow-x-auto sm:inset-x-auto sm:bottom-auto sm:left-3 sm:top-1/2 sm:-translate-y-1/2 sm:flex-col sm:overflow-visible",
+    // A bottom bar on phones (clear of the library button on the right), a
+    // vertical bar on the left otherwise.
+    "bottom-2 left-2 right-28 overflow-x-auto [scrollbar-width:none] sm:bottom-auto sm:left-3 sm:right-auto sm:top-1/2 sm:-translate-y-1/2 sm:flex-col sm:overflow-visible",
     "motion-safe:duration-150 motion-safe:animate-in motion-safe:fade-in",
   );
 

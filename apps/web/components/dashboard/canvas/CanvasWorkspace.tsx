@@ -222,6 +222,8 @@ export default function CanvasWorkspace() {
   });
   const bookmarkData = bookmarkQueries.map((q) => q.data);
   const bookmarkErrors = bookmarkQueries.map((q) => q.isError).join();
+  // Changes when any bookmark loads or updates (a fixed-size dependency).
+  const bookmarkStamp = bookmarkQueries.map((q) => q.dataUpdatedAt).join();
   const cardContext = useMemo<CanvasCardContextValue>(() => {
     const previews: CanvasCardContextValue["previews"] = new Map();
     bookmarkIds.forEach((id, i) => {
@@ -240,7 +242,7 @@ export default function CanvasWorkspace() {
     );
     return { previews, boards: boardInfo };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookmarkIds, boards, bookmarkErrors, ...bookmarkData]);
+  }, [bookmarkIds, boards, bookmarkErrors, bookmarkStamp]);
   const onCanvas = useMemo(() => new Set(bookmarkIds), [bookmarkIds]);
 
   const bookmarkOf = (id: string) => bookmarkData[bookmarkIds.indexOf(id)];
