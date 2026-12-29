@@ -50,9 +50,14 @@ import { useTRPC } from "@karakeep/shared-react/trpc";
 
 import type { BookmarkPreview } from "./bookmarkPreview";
 import type { CanvasItem, ItemPointerAction } from "./CanvasItemView";
-import type { CanvasSaveHandlers, CanvasView } from "./canvasSaveQueue";
+import type {
+  CanvasLatest,
+  CanvasSaveHandlers,
+  CanvasView,
+} from "./canvasSaveQueue";
 import BookmarkPickerDialog from "./BookmarkPickerDialog";
 import { getBookmarkPreview } from "./bookmarkPreview";
+import { itemsToLoad, takeCanvasDraft, writeCanvasDraft } from "./canvasDrafts";
 import { sendKeepaliveSave } from "./canvasKeepaliveSave";
 import CanvasItemView from "./CanvasItemView";
 import CanvasNameDialog from "./CanvasNameDialog";
@@ -77,7 +82,31 @@ type Interaction =
       orig: CanvasItem;
     };
 
-type SaveStatus = "idle" | "saving" | "saved" | "error";
+type SaveStatus = "idle" | "saving" | "saved" | "error" | "conflict";
+
+function toCanvasItems(
+  rows: {
+    id: string;
+    bookmarkId: string | null;
+    kind: "bookmark" | "note";
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    content: string;
+  }[],
+): CanvasItem[] {
+  return rows.map((v) => ({
+    key: v.id,
+    bookmarkId: v.bookmarkId,
+    kind: v.kind,
+    x: v.x,
+    y: v.y,
+    width: v.width,
+    height: v.height,
+    content: v.content,
+  }));
+}
 
 const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
 
@@ -116,6 +145,9 @@ export default function CanvasWorkspace() {
   const [hydratedFor, setHydratedFor] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [status, setStatus] = useState<SaveStatus>("idle");
+  const [resolving, setResolving] = useState(false);
+  // Identifies this tab's local drafts.
+  const [tabId] = useState(newKey);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -147,6 +179,23 @@ export default function CanvasWorkspace() {
       (keepalive && sendKeepaliveSave(input)) ||
       saveMutation.mutateAsync(input),
     saveViewport: saveViewportMutation.mutateAsync,
+    fetchLatest: async (canvasId): Promise<CanvasLatest> => {
+      const data = await queryClient.fetchQuery(
+        api.canvases.get.queryOptions({ canvasId }, { staleTime: 0 }),
+      );
+      return { version: data.canvas.version, items: toCanvasItems(data.items) };
+    },
+    onAdopt: (canvasId, adopted) => {
+      if (latest.current.boardId !== canvasId) return;
+      setItems(adopted);
+      setSelectedKey((k) => (adopted.some((i) => i.key === k) ? k : null));
+      setStatus("idle");
+    },
+    onConflict: (canvasId) => {
+      if (latest.current.boardId === canvasId) setStatus("conflict");
+    },
+    saveDraft: (canvasId, draft) =>
+      writeCanvasDraft(window.localStorage, tabId, canvasId, draft),
     onSaving: () => setStatus("saving"),
     onSaved: (canvasId) => {
       void queryClient.invalidateQueries({
@@ -199,18 +248,12 @@ export default function CanvasWorkspace() {
     ) {
       return;
     }
-    setItems(
-      data.items.map((v) => ({
-        key: v.id,
-        bookmarkId: v.bookmarkId,
-        kind: v.kind,
-        x: v.x,
-        y: v.y,
-        width: v.width,
-        height: v.height,
-        content: v.content,
-      })),
+    // Edits a closed tab couldn't confirm come back as local edits.
+    const { items: loaded, restored } = itemsToLoad(
+      { version: data.canvas.version, items: toCanvasItems(data.items) },
+      takeCanvasDraft(window.localStorage, boardId),
     );
+    setItems(loaded);
     setView({
       x: data.canvas.viewportX,
       y: data.canvas.viewportY,
@@ -219,8 +262,8 @@ export default function CanvasWorkspace() {
     setSelectedKey(null);
     setFocusKey(null);
     setPendingSwitch(null);
-    setStatus("idle");
-    queue.reset();
+    queue.reset(data.canvas.version, restored);
+    setStatus(queue.isConflict() ? "conflict" : "idle");
     setHydratedFor(boardId);
   }, [boardId, boardQ.data, boardQ.isFetching, hydratedFor, queue, switching]);
 
@@ -237,11 +280,40 @@ export default function CanvasWorkspace() {
 
   useCanvasLeaveGuard(queue);
 
+  // Pick up changes made elsewhere when coming back to the tab, as long as
+  // there's nothing unsaved here.
+  useEffect(() => {
+    if (!hydrated) return;
+    const check = () => {
+      if (document.visibilityState === "visible") void queue.checkForChanges();
+    };
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [hydrated, queue]);
+
+  const resolveConflict = async (action: "reload" | "keepMine") => {
+    setResolving(true);
+    try {
+      await (action === "reload" ? queue.reload() : queue.keepMine());
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        description: (e as Error).message || t("common.something_went_wrong"),
+      });
+    } finally {
+      setResolving(false);
+    }
+  };
+
   const updateItems = useCallback(
     (fn: (prev: CanvasItem[]) => CanvasItem[]) => {
       queue.markItemsDirty();
       setItems(fn);
-      setStatus((s) => (s === "error" ? s : "saving"));
+      setStatus((s) => (s === "error" || s === "conflict" ? s : "saving"));
     },
     [queue],
   );
@@ -652,7 +724,9 @@ export default function CanvasWorkspace() {
         ? t("canvases.saved")
         : status === "error"
           ? t("canvases.save_failed")
-          : "";
+          : status === "conflict"
+            ? t("canvases.conflict")
+            : "";
 
   return (
     <div className="flex h-[calc(100dvh-10rem)] min-h-[360px] flex-col gap-3 sm:h-[calc(100dvh-6.5rem-2px)]">
@@ -704,7 +778,7 @@ export default function CanvasWorkspace() {
         </DropdownMenu>
         <span
           className={
-            status === "error"
+            status === "error" || status === "conflict"
               ? "text-xs text-destructive"
               : "text-xs text-muted-foreground"
           }
@@ -721,6 +795,28 @@ export default function CanvasWorkspace() {
           >
             {t("canvases.retry_save")}
           </Button>
+        )}
+        {status === "conflict" && (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              disabled={resolving}
+              onClick={() => void resolveConflict("reload")}
+            >
+              {t("canvases.reload")}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              disabled={resolving}
+              onClick={() => void resolveConflict("keepMine")}
+            >
+              {t("canvases.keep_mine")}
+            </Button>
+          </>
         )}
         <Button
           variant="outline"

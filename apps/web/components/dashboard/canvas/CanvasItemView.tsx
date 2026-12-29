@@ -9,8 +9,9 @@ import { ExternalLink, GripHorizontal, Maximize2, X } from "lucide-react";
 import type { BookmarkPreview } from "./bookmarkPreview";
 
 export interface CanvasItem {
-  // Client-side identity. Server ids are regenerated on every save, so the
-  // client keeps its own stable key for React and for interactions.
+  // Client-side identity for React and interactions: the server id for
+  // loaded items, a client id for items added here (the save queue maps it to
+  // the server id once saved).
   key: string;
   bookmarkId: string | null;
   kind: "bookmark" | "note";

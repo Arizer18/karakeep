@@ -1924,6 +1924,9 @@
     "empty_canvas_hint": "Add a reference or a note to get started. Drag the background to pan, scroll to move around, and pinch or ⌘/Ctrl + scroll to zoom.",
     "untitled_reference": "Reference",
     "api_key_scope_label": "Canvases",
-    "api_key_scope_description": "Access canvases, their notes and layout."
+    "api_key_scope_description": "Access canvases, their notes and layout.",
+    "conflict": "Changed in another tab or device",
+    "reload": "Reload",
+    "keep_mine": "Keep mine"
   }
 }

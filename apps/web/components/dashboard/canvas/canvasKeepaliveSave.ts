@@ -42,9 +42,13 @@ export function sendKeepaliveSave(
   return fetch(request.url, request.init).then(async (res) => {
     const body = (await res.json().catch(() => null)) as {
       result?: { data?: { json?: unknown } };
-      error?: { json?: { message?: string } };
+      error?: { json?: { message?: string; data?: { code?: string } } };
     } | null;
     if (res.ok) return body?.result?.data?.json;
-    throw new Error(body?.error?.json?.message ?? res.statusText);
+    // Shaped like a tRPC client error, so CONFLICT is recognized the same way.
+    throw Object.assign(
+      new Error(body?.error?.json?.message ?? res.statusText),
+      { data: body?.error?.json?.data },
+    );
   });
 }
