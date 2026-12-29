@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
+import type { ParsedBookmark } from "./parsers";
 import { parseImportFile, parseImportFiles } from "./parsers";
+import { summarizeImport } from "./summary";
 
 describe("parseNetscapeBookmarkFile", () => {
   it("parses a simple bookmark file with single bookmark", () => {
@@ -801,11 +803,17 @@ describe("parseInstagramSavedFile", () => {
       `<html><body><main>${content}</main></body></html>`;
 
     const { bookmarks } = parseImportFiles("instagram-saved", [
-      page(post("reel/AbCdEfGhIj1") + post("p/ZyXwVuTsRq2")),
-      page(
-        collection("Food", ["reel/AbCdEfGhIj1", "p/OnlyInFood3"]) +
-          collection("Space", ["reel/AbCdEfGhIj1"]),
-      ),
+      {
+        name: "saved_posts.html",
+        text: page(post("reel/AbCdEfGhIj1") + post("p/ZyXwVuTsRq2")),
+      },
+      {
+        name: "saved_collections.html",
+        text: page(
+          collection("Food", ["reel/AbCdEfGhIj1", "p/OnlyInFood3"]) +
+            collection("Space", ["reel/AbCdEfGhIj1"]),
+        ),
+      },
     ]);
 
     expect(
@@ -828,6 +836,343 @@ describe("parseInstagramSavedFile", () => {
         [["Instagram Collections", "Food"]],
       ],
     ]);
+  });
+});
+
+const instagramFixture = (name: string) => ({
+  name,
+  text: fs.readFileSync(
+    path.join(__dirname, "fixtures/instagram", name),
+    "utf-8",
+  ),
+});
+
+const linksAndPaths = (bookmarks: ParsedBookmark[]) =>
+  bookmarks.map((b) => [
+    b.content?.type === "link" ? b.content.url : undefined,
+    b.paths,
+    b.addDate,
+  ]);
+
+describe("Instagram saved JSON export", () => {
+  it("reads saved_posts.json with saved dates and counts unusable entries", () => {
+    const parsed = parseImportFiles("instagram-saved", [
+      instagramFixture("saved_posts.json"),
+    ]);
+
+    expect(linksAndPaths(parsed.bookmarks)).toEqual([
+      [
+        "https://www.instagram.com/reel/AbCdEfGhIj1/",
+        [["Instagram Saved"]],
+        1700000000,
+      ],
+      [
+        "https://www.instagram.com/p/ZyXwVuTsRq2/",
+        [["Instagram Saved"]],
+        1600000000,
+      ],
+      [
+        "https://www.instagram.com/tv/TvVideo1234/",
+        [["Instagram Saved"]],
+        1650000000,
+      ],
+    ]);
+    expect(parsed.bookmarks[0]).toMatchObject({ title: "", tags: [] });
+    // A story link, and an entry without a link.
+    expect(parsed.skipped).toEqual({ unsupported_link: 1, missing_link: 1 });
+    expect(parsed.ignoredFiles).toEqual([]);
+  });
+
+  it("puts saved posts in their collections and keeps the earliest date", () => {
+    const parsed = parseImportFiles("instagram-saved", [
+      instagramFixture("saved_posts.json"),
+      instagramFixture("saved_collections.json"),
+    ]);
+
+    expect(linksAndPaths(parsed.bookmarks)).toEqual([
+      [
+        "https://www.instagram.com/reel/AbCdEfGhIj1/",
+        [
+          ["Instagram Saved"],
+          // Meta's export writes "é" as "Ã©".
+          ["Instagram Collections", "Café ideas"],
+          ["Instagram Collections", "Space"],
+        ],
+        1700000000,
+      ],
+      [
+        "https://www.instagram.com/p/ZyXwVuTsRq2/",
+        [["Instagram Saved"]],
+        1600000000,
+      ],
+      [
+        "https://www.instagram.com/tv/TvVideo1234/",
+        [["Instagram Saved"]],
+        1650000000,
+      ],
+      [
+        "https://www.instagram.com/p/OnlyInFood3/",
+        [["Instagram Collections", "Café ideas"]],
+        1610000000,
+      ],
+    ]);
+  });
+
+  it("reads the newer label_values format of saved posts", () => {
+    const parsed = parseImportFiles("instagram-saved", [
+      instagramFixture("saved_posts.label_values.json"),
+    ]);
+
+    expect(linksAndPaths(parsed.bookmarks)).toEqual([
+      [
+        "https://www.instagram.com/reel/AbCdEfGhIj1/",
+        [["Instagram Saved"]],
+        1700000000,
+      ],
+      [
+        // Without the share tracking parameter.
+        "https://www.instagram.com/p/ZyXwVuTsRq2/",
+        [["Instagram Saved"]],
+        1600000000,
+      ],
+    ]);
+    // The owner's profile link isn't counted, the post without a link is.
+    expect(parsed.skipped).toEqual({ missing_link: 1 });
+  });
+
+  it("reads the newer label_values format of collections", () => {
+    const parsed = parseImportFiles("instagram-saved", [
+      instagramFixture("saved_collections.label_values.json"),
+    ]);
+
+    expect(linksAndPaths(parsed.bookmarks)).toEqual([
+      [
+        "https://www.instagram.com/reel/AbCdEfGhIj1/",
+        [["Instagram Collections", "Café ideas"]],
+        1700000100,
+      ],
+      [
+        "https://www.instagram.com/p/OnlyInFood3/",
+        [["Instagram Collections", "Café ideas"]],
+        undefined,
+      ],
+    ]);
+    // An empty collection isn't an unusable entry.
+    expect(parsed.skipped).toEqual({});
+  });
+
+  it("reads localized labels and the string_list_data variant", () => {
+    const json = JSON.stringify({
+      saved_saved_media: [
+        {
+          title: "example_creator",
+          string_map_data: {
+            "Opgeslagen op": {
+              href: "https://instagram.com/reels/AbCdEfGhIj1",
+              timestamp: 1700000000,
+            },
+          },
+        },
+        {
+          title: "another_account",
+          string_list_data: [
+            {
+              href: "https://www.instagram.com/another_account/p/ZyXwVuTsRq2/",
+              timestamp: 1600000000123,
+            },
+          ],
+        },
+      ],
+    });
+
+    const { bookmarks } = parseImportFile("instagram-saved", json);
+    expect(linksAndPaths(bookmarks)).toEqual([
+      [
+        "https://www.instagram.com/reels/AbCdEfGhIj1/",
+        [["Instagram Saved"]],
+        1700000000,
+      ],
+      [
+        "https://www.instagram.com/p/ZyXwVuTsRq2/",
+        [["Instagram Saved"]],
+        // Milliseconds are read as such.
+        1600000000.123,
+      ],
+    ]);
+  });
+
+  it("drops timestamps that aren't plausible dates", () => {
+    const entry = (href: string, timestamp: unknown) => ({
+      title: "",
+      string_map_data: { "Saved on": { href, timestamp } },
+    });
+    const json = JSON.stringify({
+      saved_saved_media: [
+        entry("https://www.instagram.com/p/Future1/", 99999999999),
+        entry("https://www.instagram.com/p/Negative1/", -5),
+        entry("https://www.instagram.com/p/Text1/", "1700000000"),
+      ],
+    });
+
+    const { bookmarks } = parseImportFile("instagram-saved", json);
+    expect(bookmarks.map((b) => b.addDate)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("merges a post saved twice in one export", () => {
+    const entry = (timestamp: number) => ({
+      title: "example_creator",
+      string_map_data: {
+        "Saved on": {
+          href: "https://www.instagram.com/reel/AbCdEfGhIj1/",
+          timestamp,
+        },
+      },
+    });
+    const { bookmarks } = parseImportFile(
+      "instagram-saved",
+      JSON.stringify({
+        saved_saved_media: [entry(1700000000), entry(1600000000)],
+      }),
+    );
+    expect(bookmarks).toHaveLength(1);
+    expect(bookmarks[0].addDate).toBe(1600000000);
+  });
+
+  it("fails on an empty saved list", () => {
+    expect(() =>
+      parseImportFile(
+        "instagram-saved",
+        JSON.stringify({ saved_saved_media: [] }),
+      ),
+    ).toThrow(/No saved Instagram posts or reels/);
+  });
+
+  it("accepts an empty collections file next to saved posts", () => {
+    const parsed = parseImportFiles("instagram-saved", [
+      instagramFixture("saved_posts.json"),
+      {
+        name: "saved_collections.json",
+        text: JSON.stringify({ saved_saved_collections: [] }),
+      },
+    ]);
+    expect(parsed.bookmarks).toHaveLength(3);
+    expect(parsed.ignoredFiles).toEqual([]);
+  });
+
+  it("rejects malformed JSON and foreign files", () => {
+    expect(() =>
+      parseImportFile("instagram-saved", '{"saved_saved_media": ['),
+    ).toThrow(/not valid JSON/);
+    expect(() =>
+      parseImportFile(
+        "instagram-saved",
+        JSON.stringify({ likes_media_likes: [{ title: "x" }] }),
+      ),
+    ).toThrow(/isn't an Instagram saved posts or collections file/);
+    expect(() => parseImportFile("instagram-saved", "url,title\n")).toThrow(
+      /isn't an Instagram saved posts or collections file/,
+    );
+  });
+
+  it("leaves out unreadable files when others can be read", () => {
+    const parsed = parseImportFiles("instagram-saved", [
+      { name: "saved_collections.json", text: "{ not json" },
+      instagramFixture("saved_posts.json"),
+    ]);
+    expect(parsed.bookmarks).toHaveLength(3);
+    expect(parsed.ignoredFiles).toEqual([
+      { name: "saved_collections.json", reason: "invalid_file" },
+    ]);
+  });
+
+  it("fails when no file can be read", () => {
+    expect(() =>
+      parseImportFiles("instagram-saved", [
+        { name: "a.json", text: "{ not json" },
+        { name: "b.json", text: "[" },
+      ]),
+    ).toThrow(/not valid JSON/);
+  });
+
+  it("uses the JSON files when the HTML ones are there too", () => {
+    const parsed = parseImportFiles("instagram-saved", [
+      instagramFixture("saved_posts.html"),
+      instagramFixture("saved_posts.json"),
+      instagramFixture("saved_collections.html"),
+    ]);
+    expect(parsed.bookmarks).toHaveLength(3);
+    expect(parsed.bookmarks.every((b) => b.addDate !== undefined)).toBe(true);
+    expect(parsed.ignoredFiles).toEqual([
+      { name: "saved_posts.html", reason: "json_preferred" },
+      { name: "saved_collections.html", reason: "json_preferred" },
+    ]);
+  });
+});
+
+describe("Instagram saved HTML export", () => {
+  it("reads both files, without dates, ignoring profile links", () => {
+    const parsed = parseImportFiles("instagram-saved", [
+      instagramFixture("saved_posts.html"),
+      instagramFixture("saved_collections.html"),
+    ]);
+    expect(linksAndPaths(parsed.bookmarks)).toEqual([
+      [
+        "https://www.instagram.com/reel/AbCdEfGhIj1/",
+        [["Instagram Saved"], ["Instagram Collections", "Café ideas"]],
+        undefined,
+      ],
+      [
+        "https://www.instagram.com/p/ZyXwVuTsRq2/",
+        [["Instagram Saved"]],
+        undefined,
+      ],
+      [
+        "https://www.instagram.com/p/OnlyInFood3/",
+        [["Instagram Collections", "Café ideas"]],
+        undefined,
+      ],
+    ]);
+    expect(parsed.skipped).toEqual({});
+  });
+});
+
+describe("summarizeImport", () => {
+  it("counts kinds, lists, dates and skipped entries", () => {
+    const parsed = parseImportFiles("instagram-saved", [
+      instagramFixture("saved_posts.json"),
+      instagramFixture("saved_collections.json"),
+    ]);
+    expect(summarizeImport("instagram-saved", parsed)).toEqual({
+      total: 4,
+      kinds: { post: 2, reel: 1, video: 1 },
+      lists: [
+        "Instagram Collections / Café ideas",
+        "Instagram Collections / Space",
+        "Instagram Saved",
+      ],
+      dateRange: { first: 1600000000, last: 1700000000 },
+      undated: 0,
+      skipped: { unsupported_link: 1, missing_link: 1 },
+    });
+  });
+
+  it("has no kinds or dates for other sources without them", () => {
+    const parsed = parseImportFile(
+      "onetab",
+      "https://example.com | Example\nhttps://example.org",
+    );
+    expect(summarizeImport("onetab", parsed)).toEqual({
+      total: 2,
+      kinds: undefined,
+      lists: [],
+      dateRange: undefined,
+      undated: 2,
+      skipped: {},
+    });
   });
 });
 

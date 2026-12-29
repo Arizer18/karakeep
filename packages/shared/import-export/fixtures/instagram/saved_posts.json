@@ -1,0 +1,48 @@
+{
+  "saved_saved_media": [
+    {
+      "title": "example_creator",
+      "string_map_data": {
+        "Saved on": {
+          "href": "https://www.instagram.com/reel/AbCdEfGhIj1/",
+          "timestamp": 1700000000
+        }
+      }
+    },
+    {
+      "title": "another_account",
+      "string_map_data": {
+        "Saved on": {
+          "href": "https://www.instagram.com/p/ZyXwVuTsRq2/",
+          "timestamp": 1600000000
+        }
+      }
+    },
+    {
+      "title": "video_account",
+      "string_map_data": {
+        "Saved on": {
+          "href": "https://www.instagram.com/tv/TvVideo1234/",
+          "timestamp": 1650000000
+        }
+      }
+    },
+    {
+      "title": "example_creator",
+      "string_map_data": {
+        "Saved on": {
+          "href": "https://www.instagram.com/stories/example_creator/1234567890/",
+          "timestamp": 1660000000
+        }
+      }
+    },
+    {
+      "title": "deleted_account",
+      "string_map_data": {
+        "Saved on": {
+          "timestamp": 1670000000
+        }
+      }
+    }
+  ]
+}
