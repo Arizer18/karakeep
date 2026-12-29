@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { CanvasItem } from "./CanvasItemView";
 import type { CanvasSaveHandlers, CanvasSnapshot } from "./canvasSaveQueue";
-import { createCanvasSaveQueue } from "./canvasSaveQueue";
+import { createCanvasSaveQueue, sameItems } from "./canvasSaveQueue";
 
 const note = (key: string, content: string): CanvasItem => ({
   key,
@@ -314,5 +314,82 @@ describe("createCanvasSaveQueue", () => {
     queue.markItemsDirty();
     expect(await queue.flush()).toBe(false);
     expect(queue.hasUnsavedItems()).toBe(true);
+  });
+
+  it("sends references (column, line ends) by server id, with style and data", async () => {
+    const { snapshot, handlers, queue } = setup();
+    vi.mocked(handlers.saveItems)
+      .mockResolvedValueOnce({
+        ok: true,
+        version: 1,
+        itemIds: ["srv-col", "srv-n"],
+      })
+      .mockResolvedValue({ ok: true, version: 2 });
+    const col: CanvasItem = { ...note("local-col", "Col"), kind: "column" };
+    snapshot.items = [
+      col,
+      { ...note("local-n", "in col"), parentItemId: "local-col" },
+    ];
+    queue.markItemsDirty();
+    await queue.flush();
+    const first = vi.mocked(handlers.saveItems).mock.calls[0]![0].items;
+    expect(first[0]).toMatchObject({
+      id: "local-col",
+      parentItemId: null,
+      style: {},
+      data: {},
+    });
+    expect(first[1]).toMatchObject({
+      id: "local-n",
+      parentItemId: "local-col",
+    });
+
+    snapshot.items = [
+      col,
+      {
+        ...note("local-n", "in col"),
+        parentItemId: "local-col",
+        style: { color: "red" },
+      },
+      {
+        ...note("local-l", ""),
+        kind: "connector",
+        data: {
+          from: { itemId: "local-n" },
+          to: { itemId: "local-col" },
+          label: "x",
+        },
+      },
+    ];
+    queue.markItemsDirty();
+    await queue.flush();
+    const second = vi.mocked(handlers.saveItems).mock.calls[1]![0].items;
+    expect(second.map((i) => i.id)).toEqual(["srv-col", "srv-n", "local-l"]);
+    expect(second[1]).toMatchObject({
+      parentItemId: "srv-col",
+      style: { color: "red" },
+    });
+    expect(second[2]!.data).toEqual({
+      from: { itemId: "srv-n" },
+      to: { itemId: "srv-col" },
+      label: "x",
+    });
+  });
+
+  it("compares references by position, style and data by value", () => {
+    const a: CanvasItem[] = [
+      { ...note("a1", ""), kind: "column" },
+      { ...note("a2", "x"), parentItemId: "a1", style: { color: "red" } },
+    ];
+    const b: CanvasItem[] = [
+      { ...note("b1", ""), kind: "column" },
+      { ...note("b2", "x"), parentItemId: "b1", style: { color: "red" } },
+    ];
+    expect(sameItems(a, b)).toBe(true);
+    expect(sameItems(a, [b[0]!, { ...b[1]!, parentItemId: null }])).toBe(false);
+    expect(sameItems(a, [b[0]!, { ...b[1]!, style: { color: "blue" } }])).toBe(
+      false,
+    );
+    expect(sameItems(a, [b[0]!, { ...b[1]!, data: { doc: 1 } }])).toBe(false);
   });
 });

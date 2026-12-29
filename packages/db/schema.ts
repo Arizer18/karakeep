@@ -822,6 +822,12 @@ export const visualCanvases = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
+    // Set for boards nested in another canvas (shown there as a board card);
+    // null for top-level canvases.
+    parentCanvasId: text("parentCanvasId").references(
+      (): AnySQLiteColumn => visualCanvases.id,
+      { onDelete: "set null" },
+    ),
     viewportX: real("viewportX").notNull().default(0),
     viewportY: real("viewportY").notNull().default(0),
     zoom: real("zoom").notNull().default(1),
@@ -830,8 +836,25 @@ export const visualCanvases = sqliteTable(
     version: integer("version").notNull().default(0),
     createdAt: createdAtField(),
   },
-  (c) => [index("visualCanvases_userId_idx").on(c.userId)],
+  (c) => [
+    index("visualCanvases_userId_idx").on(c.userId),
+    index("visualCanvases_userId_parentCanvasId_idx").on(
+      c.userId,
+      c.parentCanvasId,
+    ),
+  ],
 );
+
+export const VISUAL_CANVAS_ITEM_KINDS = [
+  "bookmark",
+  "note",
+  "column",
+  "board",
+  "connector",
+  "todo",
+  "table",
+  "sketch",
+] as const;
 
 export const visualCanvasItems = sqliteTable(
   "visualCanvasItems",
@@ -845,14 +868,26 @@ export const visualCanvasItems = sqliteTable(
     bookmarkId: text("bookmarkId").references(() => bookmarks.id, {
       onDelete: "cascade",
     }),
-    kind: text("kind", { enum: ["bookmark", "note"] }).notNull(),
+    kind: text("kind", { enum: VISUAL_CANVAS_ITEM_KINDS }).notNull(),
     x: real("x").notNull().default(80),
     y: real("y").notNull().default(80),
     width: real("width").notNull().default(260),
     height: real("height").notNull().default(200),
     content: text("content").notNull().default(""),
-    // Stacking order within the canvas: higher values render on top.
+    // Stacking order within the canvas: higher values render on top. Within
+    // a column it is also the order of the column's cards.
     sortOrder: integer("sortOrder").notNull().default(0),
+    // The column (an item of the same canvas) this card is in, if any.
+    parentItemId: text("parentItemId"),
+    // Presentation (colour, lock, hidden parts, ...) and the kind's payload.
+    style: text("style", { mode: "json" })
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    data: text("data", { mode: "json" })
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
   },
   (i) => [
     index("visualCanvasItems_canvasId_sortOrder_idx").on(

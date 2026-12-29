@@ -88,12 +88,15 @@ function toCanvasItems(
   rows: {
     id: string;
     bookmarkId: string | null;
-    kind: "bookmark" | "note";
+    kind: CanvasItem["kind"];
     x: number;
     y: number;
     width: number;
     height: number;
     content: string;
+    parentItemId?: string | null;
+    style?: Record<string, unknown>;
+    data?: Record<string, unknown>;
   }[],
 ): CanvasItem[] {
   return rows.map((v) => ({
@@ -105,6 +108,9 @@ function toCanvasItems(
     width: v.width,
     height: v.height,
     content: v.content,
+    parentItemId: v.parentItemId ?? null,
+    style: v.style ?? {},
+    data: v.data ?? {},
   }));
 }
 
