@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, eq, gt, gte, inArray, lt, or } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import {
@@ -65,8 +65,8 @@ import type { ZBookmarkTags } from "@karakeep/shared/types/tags";
 import { ANCHOR_TEXT_MAX_LENGTH } from "@karakeep/shared/utils/reading-progress-dom";
 import { normalizeTagName } from "@karakeep/shared/utils/tag";
 import {
+  bookmarkMatchKey,
   bookmarkUrlLookupCandidates,
-  normalizeBookmarkUrl,
 } from "@karakeep/shared/utils/url";
 import { getVectorStoreClient } from "@karakeep/shared/vectorStore";
 import { bookmarkCreationCounter } from "../stats";
@@ -102,30 +102,37 @@ const SEMANTIC_SCORE_THRESHOLD = 0.6;
 
 /**
  * Finds the user's link bookmark whose URL is equivalent to `url` (see
- * normalizeBookmarkUrl). Only exact strings and tight "<url>#..." ranges are
- * looked up on bookmarkLinks_url_idx, so popular sites don't turn into scans
- * across users.
+ * bookmarkMatchKey). Only exact strings and tight prefix ranges are looked up
+ * on bookmarkLinks_url_idx, so popular sites don't turn into scans across
+ * users.
  */
 async function findLinkBookmarkIdByUrl(
   ctx: AuthedContext,
   url: string,
 ): Promise<string | null> {
-  const { exact, fragmentPrefixes } = bookmarkUrlLookupCandidates(url);
+  const { exact, prefixes } = bookmarkUrlLookupCandidates(url);
   const results = await ctx.db
     .select({ id: bookmarkLinks.id, url: bookmarkLinks.url })
     .from(bookmarkLinks)
     .innerJoin(bookmarks, eq(bookmarks.id, bookmarkLinks.id))
     .where(
       and(
-        eq(bookmarks.userId, ctx.user.id),
+        // The unary "+" keeps SQLite from serving this term from a userId
+        // index: with dozens of url lookups (platform links) it would rather
+        // walk all of the user's bookmarks than seek the url index.
+        sql`+${bookmarks.userId} = ${ctx.user.id}`,
         or(
           inArray(bookmarkLinks.url, exact),
-          ...fragmentPrefixes.map((prefix) =>
-            // "$" is the character after "#", so this is a LIKE 'prefix%'
-            // that SQLite can serve from the index.
+          ...prefixes.map((prefix) =>
+            // A LIKE 'prefix%' that SQLite can serve from the index: the
+            // range ends at the prefix with its last character incremented.
             and(
               gte(bookmarkLinks.url, prefix),
-              lt(bookmarkLinks.url, `${prefix.slice(0, -1)}$`),
+              lt(
+                bookmarkLinks.url,
+                prefix.slice(0, -1) +
+                  String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1),
+              ),
             ),
           ),
         ),
@@ -137,11 +144,11 @@ async function findLinkBookmarkIdByUrl(
   if (exactMatch) {
     return exactMatch.id;
   }
-  const key = normalizeBookmarkUrl(url);
+  const key = bookmarkMatchKey(url);
   if (key === null) {
     return null;
   }
-  return results.find((r) => normalizeBookmarkUrl(r.url) === key)?.id ?? null;
+  return results.find((r) => bookmarkMatchKey(r.url) === key)?.id ?? null;
 }
 
 async function attemptToDedupLink(ctx: AuthedContext, url: string) {
