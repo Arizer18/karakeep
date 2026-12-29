@@ -1,4 +1,4 @@
-import { and, count, eq, gt, lte } from "drizzle-orm";
+import { and, count, eq, gt, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import type { DB } from "@karakeep/db";
@@ -35,6 +35,7 @@ export class ImportSessionsRepo {
         name: input.name,
         userId,
         rootListId: input.rootListId,
+        message: input.message,
       })
       .returning();
 
@@ -49,17 +50,42 @@ export class ImportSessionsRepo {
     });
   }
 
-  async getStatusCounts(
-    sessionId: string,
-  ): Promise<{ status: string; count: number }[]> {
-    return await this.db
+  /**
+   * The session's items counted by status and result. Reads only the session's
+   * rows, through the index on (importSessionId, status, createdAt).
+   */
+  async getResultCounts(sessionId: string): Promise<
+    {
+      status: string;
+      result: string | null;
+      hasBookmark: boolean;
+      hasReason: boolean;
+      count: number;
+    }[]
+  > {
+    const hasBookmark = sql<number>`${importStagingBookmarks.resultBookmarkId} IS NOT NULL`;
+    const hasReason = sql<number>`${importStagingBookmarks.resultReason} IS NOT NULL`;
+    const rows = await this.db
       .select({
         status: importStagingBookmarks.status,
+        result: importStagingBookmarks.result,
+        hasBookmark,
+        hasReason,
         count: count(),
       })
       .from(importStagingBookmarks)
       .where(eq(importStagingBookmarks.importSessionId, sessionId))
-      .groupBy(importStagingBookmarks.status);
+      .groupBy(
+        importStagingBookmarks.status,
+        importStagingBookmarks.result,
+        hasBookmark,
+        hasReason,
+      );
+    return rows.map((row) => ({
+      ...row,
+      hasBookmark: Boolean(row.hasBookmark),
+      hasReason: Boolean(row.hasReason),
+    }));
   }
 
   async delete(id: string): Promise<boolean> {

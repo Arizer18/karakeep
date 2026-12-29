@@ -633,16 +633,18 @@ export class ImportWorker {
       );
     }
 
-    // Mark failed items as failed
+    // The bookmark exists, so the item is imported. The reason says what's
+    // missing from it.
     if (failedItems.length > 0) {
       for (const item of failedItems) {
         const reason =
-          item.crawlStatus === "failure" ? "Crawl failed" : "Tagging failed";
+          item.crawlStatus === "failure"
+            ? "Saved, but the page couldn't be fetched"
+            : "Saved, but it couldn't be tagged";
         await db
           .update(importStagingBookmarks)
           .set({
-            status: "failed",
-            result: "rejected",
+            status: "completed",
             resultReason: reason,
             completedAt: new Date(),
           })
@@ -650,7 +652,7 @@ export class ImportWorker {
       }
 
       importStagingProcessedCounter.inc(
-        { result: "rejected" },
+        { result: "accepted" },
         failedItems.length,
       );
     }

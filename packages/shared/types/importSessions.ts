@@ -42,6 +42,15 @@ export const zImportSessionWithStatsSchema = zImportSessionSchema.extend({
   failedBookmarks: z.number(),
   pendingBookmarks: z.number(),
   processingBookmarks: z.number(),
+  // By result, once known. Missing from older servers and archived sessions.
+  /** Bookmarks the import created, including those without a preview. */
+  importedBookmarks: z.number().optional(),
+  /** Imported, but the page couldn't be fetched or tagged. */
+  previewFailedBookmarks: z.number().optional(),
+  /** Already in the library, so nothing was created. */
+  duplicateBookmarks: z.number().optional(),
+  /** No bookmark could be created. */
+  rejectedBookmarks: z.number().optional(),
 });
 export type ZImportSessionWithStats = z.infer<
   typeof zImportSessionWithStatsSchema
@@ -50,6 +59,8 @@ export type ZImportSessionWithStats = z.infer<
 export const zCreateImportSessionRequestSchema = z.object({
   name: z.string().min(1).max(255),
   rootListId: z.string().optional(),
+  /** Shown with the session, e.g. what the export held that wasn't imported. */
+  message: z.string().max(2000).optional(),
 });
 export type ZCreateImportSessionRequest = z.infer<
   typeof zCreateImportSessionRequestSchema

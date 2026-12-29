@@ -191,7 +191,7 @@ export class ImportSessionsService {
       };
     }
 
-    const statusCounts = await this.repo.getStatusCounts(session.id);
+    const counts = await this.repo.getResultCounts(session.id);
 
     const stats = {
       totalBookmarks: 0,
@@ -199,26 +199,47 @@ export class ImportSessionsService {
       failedBookmarks: 0,
       pendingBookmarks: 0,
       processingBookmarks: 0,
+      importedBookmarks: 0,
+      previewFailedBookmarks: 0,
+      duplicateBookmarks: 0,
+      rejectedBookmarks: 0,
     };
 
-    statusCounts.forEach(({ status, count: itemCount }) => {
-      stats.totalBookmarks += itemCount;
+    for (const { status, result, hasBookmark, hasReason, count } of counts) {
+      stats.totalBookmarks += count;
 
       switch (status) {
         case "pending":
-          stats.pendingBookmarks += itemCount;
+          stats.pendingBookmarks += count;
           break;
         case "processing":
-          stats.processingBookmarks += itemCount;
+          stats.processingBookmarks += count;
           break;
         case "completed":
-          stats.completedBookmarks += itemCount;
+          stats.completedBookmarks += count;
           break;
         case "failed":
-          stats.failedBookmarks += itemCount;
+          stats.failedBookmarks += count;
           break;
       }
-    });
+
+      // Items still in progress have no final result yet.
+      if (status !== "completed" && status !== "failed") {
+        continue;
+      }
+      if (result === "skipped_duplicate") {
+        stats.duplicateBookmarks += count;
+      } else if (result === "accepted" || hasBookmark) {
+        // Before crawl and tagging failures were kept as imported, they were
+        // rejected although their bookmark exists.
+        stats.importedBookmarks += count;
+        if (result !== "accepted" || hasReason) {
+          stats.previewFailedBookmarks += count;
+        }
+      } else {
+        stats.rejectedBookmarks += count;
+      }
+    }
 
     return {
       ...session,
