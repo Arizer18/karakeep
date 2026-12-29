@@ -25,6 +25,7 @@ Here's a comprehensive table of all supported qualifiers:
 | `is:archived`                    | Archived bookmarks                                                                                                                                                                                        | `-is:archived`                               |
 | `is:tagged`                      | Bookmarks that has one or more tags                                                                                                                                                                       | `is:tagged`                                  |
 | `is:inlist`                      | Bookmarks that are in one or more lists                                                                                                                                                                   | `is:inlist`                                  |
+| `is:oncanvas`                    | Bookmarks placed on one or more of your canvases                                                                                                                                                          | `-is:oncanvas`                               |
 | `has:notes`                      | Bookmarks that have a non-empty note                                                                                                                                                                      | `has:notes`                                  |
 | `has:highlights`                 | Bookmarks that have one or more highlights                                                                                                                                                                | `has:highlights`                             |
 | `is:link`, `is:text`, `is:media` | Bookmarks that are of type link, text or media                                                                                                                                                            | `is:link`                                    |
@@ -36,6 +37,8 @@ Here's a comprehensive table of all supported qualifiers:
 |                                  | Supports quoted strings for tags with spaces                                                                                                                                                              | `#"work in progress"` or `tag:"work in progress"` |
 | `list:<name>`                    | Match bookmarks in specific list                                                                                                                                                                          | `list:reading`                               |
 |                                  | Supports quoted strings for list names with spaces                                                                                                                                                        | `list:"to review"`                           |
+| `canvas:<name>`                  | Match bookmarks placed on your canvas with this name. Names are matched ignoring case, and every canvas with the name counts                                                                              | `canvas:moodboard`                           |
+|                                  | Supports quoted strings for canvas names with spaces                                                                                                                                                      | `canvas:"mood board"`                        |
 | `after:<date>`                   | Bookmarks created on or after date (YYYY-MM-DD)                                                                                                                                                           | `after:2023-01-01`                           |
 | `before:<date>`                  | Bookmarks created on or before date (YYYY-MM-DD)                                                                                                                                                          | `before:2023-12-31`                          |
 | `feed:<name>`                    | Bookmarks imported from a particular rss feed                                                                                                                                                             | `feed:Hackernews`                            |
@@ -56,6 +59,9 @@ is:archived and (list:reading or #work)
 
 # Find bookmarks that have notes but no highlights
 has:notes -has:highlights
+
+# Find favourites that aren't on the "mood board" canvas yet
+is:fav -canvas:"mood board"
 
 # Find bookmarks with "React" in the title
 title:React

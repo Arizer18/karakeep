@@ -15,11 +15,14 @@ import {
   rssFeedsTable,
   tagsOnBookmarks,
   users,
+  visualCanvases,
+  visualCanvasItems,
 } from "@karakeep/db/schema";
 import { BookmarkTypes } from "@karakeep/shared/types/bookmarks";
 import { Matcher } from "@karakeep/shared/types/search";
 
 import { AuthedContext } from "../..";
+import { SmartList } from "../../models/lists";
 import { getBookmarksConditionFromMatcher } from "../search";
 import { getBookmarkIdsFromMatcher } from "../searchFilters";
 
@@ -1071,5 +1074,139 @@ describe("getBookmarkIdsFromMatcher", () => {
     await expect(getBookmarkIdsFromMatcher(mockCtx, matcher)).rejects.toThrow(
       "Unknown matcher type",
     );
+  });
+});
+
+describe("canvas matchers", () => {
+  beforeEach(async () => {
+    await mockCtx.db.insert(visualCanvases).values([
+      { id: "c1", userId: testUserId, name: "Mood Board" },
+      // Canvas names aren't unique.
+      { id: "c2", userId: testUserId, name: "mood board" },
+      { id: "c3", userId: testUserId, name: "Empty" },
+      // Another user's canvas with the same name.
+      { id: "c4", userId: "other-user", name: "Mood Board" },
+    ]);
+    await mockCtx.db.insert(visualCanvasItems).values([
+      { id: "i1", canvasId: "c1", kind: "bookmark", bookmarkId: "b1" },
+      { id: "i2", canvasId: "c1", kind: "note", bookmarkId: null },
+      { id: "i3", canvasId: "c2", kind: "bookmark", bookmarkId: "b2" },
+      // The same bookmark twice on one canvas must not duplicate results.
+      { id: "i4", canvasId: "c2", kind: "bookmark", bookmarkId: "b2" },
+      // Only reachable through the other user's canvas: must never match.
+      { id: "i5", canvasId: "c4", kind: "bookmark", bookmarkId: "b3" },
+      { id: "i6", canvasId: "c4", kind: "bookmark", bookmarkId: "b7" },
+    ]);
+  });
+
+  it("matches every canvas with the name, case-insensitively", async () => {
+    const result = await getBookmarkIdsFromMatcher(mockCtx, {
+      type: "canvasName",
+      canvasName: "MOOD BOARD",
+      inverse: false,
+    });
+    expect(result.sort()).toEqual(["b1", "b2"]);
+  });
+
+  it("excludes bookmarks on the named canvases with inverse=true", async () => {
+    const result = await getBookmarkIdsFromMatcher(mockCtx, {
+      type: "canvasName",
+      canvasName: "Mood Board",
+      inverse: true,
+    });
+    expect(result.sort()).toEqual(["b3", "b4", "b5", "b6"]);
+  });
+
+  it("matches nothing for an empty or missing canvas", async () => {
+    for (const canvasName of ["Empty", "does-not-exist"]) {
+      const result = await getBookmarkIdsFromMatcher(mockCtx, {
+        type: "canvasName",
+        canvasName,
+        inverse: false,
+      });
+      expect(result).toEqual([]);
+    }
+    const inverse = await getBookmarkIdsFromMatcher(mockCtx, {
+      type: "canvasName",
+      canvasName: "does-not-exist",
+      inverse: true,
+    });
+    expect(inverse.sort()).toEqual(["b1", "b2", "b3", "b4", "b5", "b6"]);
+  });
+
+  it("ignores another user's canvas with the same name", async () => {
+    // b3 is only on other-user's "Mood Board".
+    const result = await getBookmarkIdsFromMatcher(mockCtx, {
+      type: "canvasName",
+      canvasName: "Mood Board",
+      inverse: false,
+    });
+    expect(result).not.toContain("b3");
+
+    const otherCtx: AuthedContext = {
+      ...mockCtx,
+      user: { ...mockCtx.user, id: "other-user" },
+    };
+    const otherResult = await getBookmarkIdsFromMatcher(otherCtx, {
+      type: "canvasName",
+      canvasName: "Mood Board",
+      inverse: false,
+    });
+    // Results are scoped to the caller's bookmarks too.
+    expect(otherResult).toEqual(["b7"]);
+  });
+
+  it("handles onCanvas", async () => {
+    const onCanvas = await getBookmarkIdsFromMatcher(mockCtx, {
+      type: "onCanvas",
+      onCanvas: true,
+    });
+    expect(onCanvas.sort()).toEqual(["b1", "b2"]);
+
+    const notOnCanvas = await getBookmarkIdsFromMatcher(mockCtx, {
+      type: "onCanvas",
+      onCanvas: false,
+    });
+    // b3 is only on another user's canvas, so it counts as not on a canvas.
+    expect(notOnCanvas.sort()).toEqual(["b3", "b4", "b5", "b6"]);
+  });
+
+  it("combines with and/or groups", async () => {
+    const result = await getBookmarkIdsFromMatcher(mockCtx, {
+      type: "or",
+      matchers: [
+        {
+          type: "and",
+          matchers: [
+            { type: "onCanvas", onCanvas: true },
+            { type: "favourited", favourited: true },
+          ],
+        },
+        { type: "canvasName", canvasName: "empty", inverse: false },
+        { type: "listName", listName: "work", inverse: false },
+      ],
+    });
+    expect(result.sort()).toEqual(["b2", "b5"]);
+  });
+
+  it("works in smart lists", async () => {
+    await mockCtx.db.insert(bookmarkLists).values({
+      id: "l5",
+      userId: testUserId,
+      name: "unplaced favourites",
+      icon: "🚀",
+      type: "smart",
+      query: '-canvas:"mood board" is:fav',
+    });
+    const viaList = await getBookmarkIdsFromMatcher(mockCtx, {
+      type: "listName",
+      listName: "unplaced favourites",
+      inverse: false,
+    });
+    expect(viaList).toEqual(["b4"]);
+
+    const preview = await SmartList.preview(mockCtx, "is:oncanvas -is:fav");
+    expect(preview.count).toBe(1);
+    expect(preview.sample.map((b) => b.id)).toEqual(["b1"]);
   });
 });

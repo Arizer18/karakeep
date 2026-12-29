@@ -36,6 +36,8 @@ describe("getActiveSearchToken", () => {
 test.each([
   ["#", true],
   ["-list:", true],
+  ["-canvas:", true],
+  ["canvas:a", false],
   ["URL:", true],
   ["list:a", false],
   ["is:fav", false],

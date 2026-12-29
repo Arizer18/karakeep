@@ -19,6 +19,7 @@ const MAX_SUGGESTIONS = 5;
 const NAME_FILTERS = [
   { type: "tag", prefix: "#" },
   { type: "list", prefix: "list:" },
+  { type: "canvas", prefix: "canvas:" },
   { type: "feed", prefix: "feed:" },
   { type: "source", prefix: "source:" },
 ] as const;
@@ -57,6 +58,11 @@ export function useSearchSuggestions(query: string): SearchSuggestion[] {
   const { data: lists } = useBookmarkLists(undefined, {
     enabled: filter?.type === "list",
   });
+  const { data: canvases } = useQuery(
+    api.canvases.list.queryOptions(undefined, {
+      enabled: filter?.type === "canvas",
+    }),
+  );
   const { data: feeds } = useQuery(
     api.feeds.list.queryOptions(undefined, {
       enabled: filter?.type === "feed",
@@ -108,6 +114,20 @@ export function useSearchSuggestions(query: string): SearchSuggestion[] {
         );
         break;
       }
+      case "canvas": {
+        // canvas: matches every canvas with the name, ignoring case, so
+        // suggest each name once.
+        const seenNames = new Set<string>();
+        suggestions = suggestNames(
+          (canvases ?? []).filter(matchesTyped).filter((canvas) => {
+            const name = canvas.name.toLowerCase();
+            const isNew = !seenNames.has(name);
+            seenNames.add(name);
+            return isNew;
+          }),
+        );
+        break;
+      }
       case "feed":
         suggestions = suggestNames((feeds?.feeds ?? []).filter(matchesTyped));
         break;
@@ -135,5 +155,5 @@ export function useSearchSuggestions(query: string): SearchSuggestion[] {
         insertText: `${sign}${qualifier}`,
         appendSpace: !qualifier.endsWith(":"),
       }));
-  }, [word, negated, filter, typedName, tags, lists, feeds]);
+  }, [word, negated, filter, typedName, tags, lists, canvases, feeds]);
 }
