@@ -446,6 +446,10 @@ export const allEnv = z.object({
     stringBool("false"),
     "Whether automatic AI summarization is enabled or disabled.",
   ),
+  INFERENCE_TAG_LINK_IMAGES: inference(
+    stringBool("false"),
+    "When enabled, link bookmarks are tagged by sending their cached banner image (or, if there's none, their screenshot) to `INFERENCE_IMAGE_MODEL` together with the page's title, description and text. This helps visual pages with little text (e.g. Pinterest, Dribbble, design portfolios). Each link tagging then costs one image request instead of one text request. JPEG, PNG and WebP images up to 5MB are used; links without a usable image keep the text-only tagging. Custom prompts that apply to images are used for these requests.",
+  ),
   INFERENCE_JOB_TIMEOUT_SEC: inference(
     z.coerce.number().default(30),
     "How long to wait for the inference job to finish before timing out. If you're running ollama without powerful GPUs, you might want to increase the timeout a bit.",

@@ -116,6 +116,7 @@ const serverConfigSchema = allEnv.transform((val, ctx) => {
           : val.INFERENCE_OUTPUT_SCHEMA,
       enableAutoTagging: val.INFERENCE_ENABLE_AUTO_TAGGING,
       enableAutoSummarization: val.INFERENCE_ENABLE_AUTO_SUMMARIZATION,
+      tagLinkImages: val.INFERENCE_TAG_LINK_IMAGES,
     },
     chat: {
       enabled: val.CHAT_ENABLED,
