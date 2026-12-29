@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { ZOpenAIRequest } from "@karakeep/shared-server";
-import type { InferenceClient } from "@karakeep/shared/inference";
+import type { InferenceClient } from "@karakeep/shared-server/inference";
 import type { DequeuedJob } from "@karakeep/shared/queueing";
 import {
   assets,

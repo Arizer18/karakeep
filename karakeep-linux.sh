@@ -16,7 +16,7 @@ usage() {
   cat <<EOF
 This script has three functions:
 
-'install'   Installs $(app) on a clean Debian 12/Ubuntu 24.04 system.
+'install'   Installs $(app) on a clean Debian 12/13 or Ubuntu 24.04 system.
 'update'    Checks for, and installs updates for $(app) on a system that previously installed $(app) by running this script.
 'migrate'   Performs a full Hoarder ==> $(app) migration on a previous install. Also checks for updates afterwards.
 
@@ -172,11 +172,21 @@ CONFIG_DIR=/etc/karakeep
 LOG_DIR=/var/log/karakeep
 ENV_FILE=${CONFIG_DIR}/karakeep.env
 
+install_yt_dlp() {
+  local asset="yt-dlp_linux"
+  if [[ "$(uname -m)" == "aarch64" ]]; then
+    asset="yt-dlp_linux_aarch64"
+  fi
+  curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/${asset}" -o /usr/bin/yt-dlp
+  chmod +x /usr/bin/yt-dlp
+}
+
 install_karakeep() {
   header
-  msg_info "$(app) installation for Debian 12/Ubuntu 24.04" && sleep 3
+  msg_info "$(app) installation for Debian 12/13 or Ubuntu 24.04" && sleep 3
   echo -e "\n"
   msg_start "Installing dependencies..."
+  $shh apt-get update
   $shh apt-get install --no-install-recommends -y \
     g++ \
     curl \
@@ -195,7 +205,7 @@ install_karakeep() {
     ln -s /usr/bin/ungoogled-chromium /usr/bin/chromium
   else
     $shh apt-get install --no-install-recommends -y chromium
-    curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o /usr/bin/yt-dlp && chmod +x /usr/bin/yt-dlp
+    install_yt_dlp
   fi
 
   curl -fsSL "https://github.com/Y2Z/monolith/releases/download/v2.11.6/monolith-cli-linux-$(uname -m)" -o /usr/bin/monolith
@@ -210,7 +220,7 @@ install_karakeep() {
   echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_26.x nodistro main" >/etc/apt/sources.list.d/nodesource.list
   $shh apt-get update
   $shh apt-get install -y nodejs
-  $shh npm install -g pnpm@11
+  $shh npm install -g pnpm@12
   msg_done "Installed Node.js"
 
   msg_start "Installing $(app)${CYAN}, please wait...${CLR}"
@@ -422,8 +432,8 @@ update_karakeep() {
       systemctl stop karakeep-web karakeep-workers
       msg_done "Stopped services"
     fi
-    if [[ "$OS" == "bookworm" ]]; then
-      $shh yt-dlp -U
+    if [[ "$OS" != "noble" ]]; then
+      install_yt_dlp
     fi
     # PDF screenshots need pdftoppm, which older installs don't have.
     if ! command -v pdftoppm >/dev/null; then
@@ -441,7 +451,7 @@ update_karakeep() {
     if command -v corepack >/dev/null; then
       corepack disable
     fi
-    $shh npm install -g pnpm@11
+    $shh npm install -g pnpm@12
     export NEXT_TELEMETRY_DISABLED=1
     export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD="true"
     export CI="true"
