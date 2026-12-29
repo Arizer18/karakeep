@@ -50,6 +50,8 @@ export interface ParsedImportList {
 export interface ParsedImportFile {
   bookmarks: ParsedBookmark[];
   lists: ParsedImportList[];
+  /** Entries of the export that couldn't be imported, by reason. */
+  skipped?: ImportSkipCounts;
 }
 
 function parseNetscapeBookmarkFile(textContent: string): ParsedBookmark[] {
@@ -614,20 +616,336 @@ function parseOneTabFile(textContent: string): ParsedBookmark[] {
   return bookmarks;
 }
 
+// Posts (/p/), reels (/reel/, /reels/) and IGTV videos (/tv/), with or
+// without the owner's username in front, as the web app links them.
 const INSTAGRAM_POST_LINK_REGEX =
-  /^https:\/\/(?:www\.)?instagram\.com\/(reel|p)\/([A-Za-z0-9_-]+)\/?/;
+  /^https?:\/\/(?:www\.|m\.)?instagram\.com\/(?:[A-Za-z0-9._]+\/)?(reels?|p|tv)\/([A-Za-z0-9_-]+)\/?/;
+
+export type InstagramItemKind = "post" | "reel" | "video";
+
+/** The kind of a saved Instagram item, from its URL. */
+export function getInstagramItemKind(
+  url: string,
+): InstagramItemKind | undefined {
+  const kind = url.match(INSTAGRAM_POST_LINK_REGEX)?.[1];
+  if (!kind) {
+    return undefined;
+  }
+  return kind === "p" ? "post" : kind === "tv" ? "video" : "reel";
+}
+
+function normalizeInstagramPostUrl(url: string): string | undefined {
+  const match = url.match(INSTAGRAM_POST_LINK_REGEX);
+  return match
+    ? `https://www.instagram.com/${match[1]}/${match[2]}/`
+    : undefined;
+}
+
+const INSTAGRAM_SAVED_PATH = ["Instagram Saved"];
+const instagramCollectionPath = (name: string) => [
+  "Instagram Collections",
+  name,
+];
+
+/** Why an entry of an export wasn't imported. */
+export type ImportSkipReason =
+  /** A link, but not to something that can be saved as a bookmark. */
+  | "unsupported_link"
+  /** An entry without any link. */
+  | "missing_link";
+
+export type ImportSkipCounts = Partial<Record<ImportSkipReason, number>>;
+
+class InstagramSavedCollector {
+  bookmarks: ParsedBookmark[] = [];
+  skipped: ImportSkipCounts = {};
+
+  skip(reason: ImportSkipReason) {
+    this.skipped[reason] = (this.skipped[reason] ?? 0) + 1;
+  }
+
+  /** Adds the post at `link`, or counts why it can't be added. */
+  add(link: string | undefined, path: string[], timestamp?: number) {
+    if (!link) {
+      this.skip("missing_link");
+      return;
+    }
+    const url = normalizeInstagramPostUrl(link);
+    if (!url) {
+      this.skip("unsupported_link");
+      return;
+    }
+    this.bookmarks.push({
+      title: "",
+      content: { type: BookmarkTypes.LINK as const, url },
+      tags: [],
+      addDate: instagramTimestamp(timestamp),
+      paths: [path],
+    });
+  }
+}
+
+// Meta exports seconds. Anything that isn't a plausible date is dropped rather
+// than imported as a wrong one.
+function instagramTimestamp(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return undefined;
+  }
+  const seconds = value > 1e11 ? value / 1000 : value;
+  return seconds * 1000 > Date.now() + 24 * 60 * 60 * 1000
+    ? undefined
+    : seconds;
+}
+
+// Meta's JSON exports write UTF-8 bytes as if they were Latin-1 characters, so
+// "é" arrives as "Ã©". Repair a string only when its characters decode cleanly
+// as UTF-8 bytes.
+function repairMetaText(text: string): string {
+  // oxlint-disable-next-line no-control-regex
+  if (!/[\u0080-\u00ff]/.test(text) || /[^\u0000-\u00ff]/.test(text)) {
+    return text;
+  }
+  try {
+    const bytes = Uint8Array.from(text, (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return text;
+  }
+}
+
+type JsonObject = Record<string, unknown>;
+
+const isObject = (value: unknown): value is JsonObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const asArray = (value: unknown): unknown[] =>
+  Array.isArray(value) ? value : [];
+
+const linkOf = (field: unknown): string | undefined => {
+  if (!isObject(field)) {
+    return undefined;
+  }
+  for (const candidate of [field.href, field.value]) {
+    if (typeof candidate === "string" && /^https?:\/\//.test(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+};
+
+/** The fields of an entry in the older format, whatever their (localized) labels. */
+const legacyFields = (entry: JsonObject): JsonObject[] =>
+  [
+    ...(isObject(entry.string_map_data)
+      ? Object.values(entry.string_map_data)
+      : []),
+    ...asArray(entry.string_list_data),
+  ].filter(isObject);
+
+const timestampOf = (fields: JsonObject[], preferred?: JsonObject) =>
+  [preferred, ...fields].find((field) => typeof field?.timestamp === "number")
+    ?.timestamp as number | undefined;
+
+// saved_posts.json before Meta's newer format:
+// {"saved_saved_media": [{"title": <owner>, "string_map_data": {"Saved on":
+// {"href", "timestamp"}}}]}, or "string_list_data": [{"href", "timestamp"}].
+function collectLegacySavedMedia(
+  entries: unknown[],
+  collector: InstagramSavedCollector,
+) {
+  for (const entry of entries) {
+    const fields = isObject(entry) ? legacyFields(entry) : [];
+    const linkField = fields.find((field) => linkOf(field));
+    collector.add(
+      linkField && linkOf(linkField),
+      INSTAGRAM_SAVED_PATH,
+      timestampOf(fields, linkField),
+    );
+  }
+}
+
+// saved_collections.json before Meta's newer format: a flat list in which a
+// collection's header (its name, no link) comes before the posts in it
+// ({"Name": {"value": <owner>, "href"}, "Added Time": {"timestamp"}}).
+function collectLegacySavedCollections(
+  entries: unknown[],
+  collector: InstagramSavedCollector,
+) {
+  let collection: string | undefined;
+  for (const entry of entries) {
+    const fields = isObject(entry) ? legacyFields(entry) : [];
+    const linkField = fields.find((field) => linkOf(field));
+    if (!linkField) {
+      const name = fields.find(
+        (field) => typeof field.value === "string" && field.value.trim(),
+      )?.value as string | undefined;
+      if (name) {
+        collection = repairMetaText(name.trim());
+      } else {
+        collector.skip("missing_link");
+      }
+      continue;
+    }
+    collector.add(
+      linkOf(linkField),
+      collection ? instagramCollectionPath(collection) : INSTAGRAM_SAVED_PATH,
+      timestampOf(fields, linkField),
+    );
+  }
+}
+
+/** The first link to an Instagram post anywhere inside `node`. */
+function findPostLink(node: unknown, depth = 0): string | undefined {
+  if (depth > 8) {
+    return undefined;
+  }
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const link = findPostLink(child, depth + 1);
+      if (link) return link;
+    }
+    return undefined;
+  }
+  if (!isObject(node)) {
+    return undefined;
+  }
+  const link = linkOf(node);
+  if (link && normalizeInstagramPostUrl(link)) {
+    return link;
+  }
+  for (const value of Object.values(node)) {
+    if (typeof value === "object") {
+      const found = findPostLink(value, depth + 1);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+// Meta's newer format: a list of entries with "label_values". A saved post has
+// its link at the top ({"label": "URL", "value", "href"}) and "timestamp" on
+// the entry. A collection has its name at the top ({"label": "Name"}) and its
+// posts in a group ({"title": "Media", "dict": [...]}).
+function collectLabelValueEntries(
+  entries: unknown[],
+  collector: InstagramSavedCollector,
+) {
+  for (const entry of entries) {
+    if (!isObject(entry)) {
+      collector.skip("missing_link");
+      continue;
+    }
+    const labelValues = asArray(entry.label_values).filter(isObject);
+    // The owner of a post is a group too, but it links to a profile, so only
+    // the items of a collection have post links.
+    const collectionItems = labelValues
+      .filter((lv) => Array.isArray(lv.dict))
+      .flatMap((group) => asArray(group.dict))
+      .filter((item) => findPostLink(item));
+    const isCollection =
+      collectionItems.length > 0 ||
+      labelValues.some((lv) => lv.label === "Name");
+    if (!isCollection) {
+      collector.add(
+        labelValues.map(linkOf).find(Boolean),
+        INSTAGRAM_SAVED_PATH,
+        entry.timestamp as number,
+      );
+      continue;
+    }
+    // Labels can be localized, so fall back on the first text.
+    const nameField =
+      labelValues.find(
+        (lv) => lv.label === "Name" && typeof lv.value === "string",
+      ) ??
+      labelValues.find(
+        (lv) => typeof lv.value === "string" && lv.value && !linkOf(lv),
+      );
+    const name =
+      typeof nameField?.value === "string" && nameField.value.trim()
+        ? repairMetaText(nameField.value.trim())
+        : undefined;
+    const path = name ? instagramCollectionPath(name) : INSTAGRAM_SAVED_PATH;
+    for (const item of collectionItems) {
+      collector.add(
+        findPostLink(item),
+        path,
+        isObject(item) ? findTimestamp(item) : undefined,
+      );
+    }
+  }
+}
+
+function findTimestamp(node: JsonObject, depth = 0): number | undefined {
+  if (typeof node.timestamp === "number") {
+    return node.timestamp;
+  }
+  if (depth > 4) {
+    return undefined;
+  }
+  for (const value of Object.values(node)) {
+    for (const child of Array.isArray(value) ? value : [value]) {
+      if (isObject(child)) {
+        const found = findTimestamp(child, depth + 1);
+        if (found !== undefined) return found;
+      }
+    }
+  }
+  return undefined;
+}
+
+function parseInstagramSavedJson(
+  textContent: string,
+  collector: InstagramSavedCollector,
+) {
+  let data: unknown;
+  try {
+    data = JSON.parse(textContent);
+  } catch {
+    throw new Error("The uploaded Instagram file is not valid JSON.");
+  }
+  if (isObject(data) && Array.isArray(data.saved_saved_media)) {
+    collectLegacySavedMedia(data.saved_saved_media, collector);
+  } else if (isObject(data) && Array.isArray(data.saved_saved_collections)) {
+    collectLegacySavedCollections(data.saved_saved_collections, collector);
+  } else {
+    // The newer format, either as the whole file or under one key.
+    const entries = Array.isArray(data)
+      ? data
+      : isObject(data)
+        ? Object.values(data).find(
+            (value) =>
+              Array.isArray(value) &&
+              value.some((e) => isObject(e) && "label_values" in e),
+          )
+        : undefined;
+    if (
+      !Array.isArray(entries) ||
+      (entries.length > 0 &&
+        !entries.some((e) => isObject(e) && "label_values" in e))
+    ) {
+      throw new Error(
+        "The uploaded JSON file isn't an Instagram saved posts or collections file.",
+      );
+    }
+    collectLabelValueEntries(entries, collector);
+  }
+}
 
 // Handles both files of Instagram's "Saved" export: saved_posts.html and
 // saved_collections.html. Their labels are localized to the account's language,
 // so we only rely on the links and on the structure. Titles are left blank for
 // the crawler to fill in.
-function parseInstagramSavedFile(textContent: string): ParsedBookmark[] {
+function parseInstagramSavedHtml(
+  textContent: string,
+  collector: InstagramSavedCollector,
+) {
   const $ = cheerio.load(textContent);
-  const bookmarks: ParsedBookmark[] = [];
 
   $("a[href]").each((_index, el) => {
-    const match = $(el).attr("href")?.match(INSTAGRAM_POST_LINK_REGEX);
-    if (!match) {
+    const href = $(el).attr("href");
+    if (!href || !normalizeInstagramPostUrl(href)) {
+      // The page also links to profiles and Instagram's own pages.
       return;
     }
     // A post is a table. In saved_collections.html, it's nested inside the
@@ -637,29 +955,40 @@ function parseInstagramSavedFile(textContent: string): ParsedBookmark[] {
       ? ""
       : outerTable.find("tr").first().children("td").eq(1).text().trim();
 
-    bookmarks.push({
-      title: "",
-      content: {
-        type: BookmarkTypes.LINK as const,
-        url: `https://www.instagram.com/${match[1]}/${match[2]}/`,
-      },
-      tags: [],
-      paths: [
-        collectionName
-          ? ["Instagram Collections", collectionName]
-          : ["Instagram Saved"],
-      ],
-    });
+    collector.add(
+      href,
+      collectionName
+        ? instagramCollectionPath(collectionName)
+        : INSTAGRAM_SAVED_PATH,
+    );
   });
+}
 
-  if (bookmarks.length === 0) {
+/**
+ * Instagram's saved posts and collections, from the JSON or the HTML version of
+ * its "Download your information" export. Entries that can't be imported are
+ * counted in `skipped`. Throws only for a file that isn't such an export.
+ */
+function parseInstagramSavedFile(textContent: string): {
+  bookmarks: ParsedBookmark[];
+  skipped: ImportSkipCounts;
+} {
+  const collector = new InstagramSavedCollector();
+  const trimmed = textContent.trimStart();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    parseInstagramSavedJson(trimmed, collector);
+  } else if (/<html|<table|<a\s/i.test(textContent.slice(0, 100_000))) {
+    parseInstagramSavedHtml(textContent, collector);
+  } else {
     throw new Error(
-      "No saved Instagram posts or reels were found in the uploaded file. Make sure you're uploading saved_posts.html or saved_collections.html from your_instagram_activity/saved/ in your Instagram data export.",
+      "The uploaded file isn't an Instagram saved posts or collections file.",
     );
   }
-
-  return bookmarks;
+  return { bookmarks: collector.bookmarks, skipped: collector.skipped };
 }
+
+const NO_INSTAGRAM_POSTS_ERROR =
+  "No saved Instagram posts or reels were found. Make sure you're uploading your Instagram data export, or saved_posts and saved_collections from your_instagram_activity/saved/ in it.";
 
 const zTikTokFavoriteVideoSchema = z.object({
   Date: z.string().optional(),
@@ -778,7 +1107,8 @@ function deduplicateBookmarks(bookmarks: ParsedBookmark[]): ParsedBookmark[] {
   return [...deduplicatedBookmarksMap.values(), ...textBookmarks];
 }
 
-export function parseImportFile(
+/** Parses one file, without failing when it holds no bookmarks. */
+function parseOneImportFile(
   source: ImportSource,
   textContent: string,
 ): ParsedImportFile {
@@ -788,6 +1118,10 @@ export function parseImportFile(
       bookmarks: deduplicateBookmarks(parsed.bookmarks),
       lists: parsed.lists,
     };
+  }
+  if (source === "instagram-saved") {
+    const { bookmarks, skipped } = parseInstagramSavedFile(textContent);
+    return { bookmarks: deduplicateBookmarks(bookmarks), lists: [], skipped };
   }
 
   let result: ParsedBookmark[];
@@ -822,9 +1156,6 @@ export function parseImportFile(
     case "onetab":
       result = parseOneTabFile(textContent);
       break;
-    case "instagram-saved":
-      result = parseInstagramSavedFile(textContent);
-      break;
     case "tiktok-favorites":
       result = parseTikTokFavoritesFile(textContent);
       break;
@@ -832,14 +1163,92 @@ export function parseImportFile(
   return { bookmarks: deduplicateBookmarks(result), lists: [] };
 }
 
-/** For the sources whose export is split over several files. */
+export function parseImportFile(
+  source: ImportSource,
+  textContent: string,
+): ParsedImportFile {
+  const parsed = parseOneImportFile(source, textContent);
+  if (source === "instagram-saved" && parsed.bookmarks.length === 0) {
+    throw new Error(NO_INSTAGRAM_POSTS_ERROR);
+  }
+  return parsed;
+}
+
+/**
+ * The files of an export archive that a source reads, by their path in it.
+ * Paths are matched at their end, since a repacked archive has an extra
+ * folder. A source without an entry doesn't accept archives.
+ */
+export const IMPORT_ARCHIVE_ENTRIES: Partial<Record<ImportSource, RegExp>> = {
+  "instagram-saved":
+    /(?:^|\/)saved\/saved_(?:posts|collections)(?:_\d+)?\.(?:json|html)$/i,
+};
+
+export interface ImportFileInput {
+  /** The file's name, or its path in an archive. */
+  name: string;
+  text: string;
+}
+
+export interface ParsedImportFiles extends ParsedImportFile {
+  /** Files that were left out, and why. */
+  ignoredFiles: { name: string; reason: string }[];
+}
+
+/**
+ * For the sources whose export is split over several files, also when they
+ * come out of one or more archives. A file that can't be read is left out
+ * and reported, unless no file can be read.
+ */
 export function parseImportFiles(
   source: ImportSource,
-  textContents: string[],
-): ParsedImportFile {
-  const parsed = textContents.map((text) => parseImportFile(source, text));
+  files: ImportFileInput[],
+): ParsedImportFiles {
+  const ignoredFiles: ParsedImportFiles["ignoredFiles"] = [];
+  let inputs = files;
+  // An export holds one format, so both mean the same saves twice. Only the
+  // JSON files have the dates.
+  if (
+    source === "instagram-saved" &&
+    files.some((f) => f.name.toLowerCase().endsWith(".json"))
+  ) {
+    inputs = files.filter((f) => !/\.html?$/i.test(f.name));
+    for (const f of files) {
+      if (!inputs.includes(f)) {
+        ignoredFiles.push({ name: f.name, reason: "json_preferred" });
+      }
+    }
+  }
+
+  const parsed: ParsedImportFile[] = [];
+  let firstError: unknown;
+  for (const file of inputs) {
+    try {
+      parsed.push(parseOneImportFile(source, file.text));
+    } catch (error) {
+      firstError ??= error;
+      ignoredFiles.push({ name: file.name, reason: "invalid_file" });
+    }
+  }
+  if (parsed.length === 0) {
+    throw firstError ?? new Error("No files to import");
+  }
+
+  const skipped: ImportSkipCounts = {};
+  for (const p of parsed) {
+    for (const [reason, count] of Object.entries(p.skipped ?? {})) {
+      const key = reason as ImportSkipReason;
+      skipped[key] = (skipped[key] ?? 0) + count;
+    }
+  }
+  const bookmarks = deduplicateBookmarks(parsed.flatMap((p) => p.bookmarks));
+  if (source === "instagram-saved" && bookmarks.length === 0) {
+    throw new Error(NO_INSTAGRAM_POSTS_ERROR);
+  }
   return {
-    bookmarks: deduplicateBookmarks(parsed.flatMap((p) => p.bookmarks)),
+    bookmarks,
     lists: parsed.flatMap((p) => p.lists),
+    skipped,
+    ignoredFiles,
   };
 }

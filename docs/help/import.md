@@ -12,12 +12,12 @@ Karakeep can import bookmarks from:
 - Pocket, Instapaper, Matter, mymind and Readwise Reader (CSV)
 - Omnivore, Linkwarden, Tab Session Manager and other Karakeep accounts (JSON)
 - OneTab (text)
-- Instagram Saved (HTML) and TikTok Favorites (JSON)
+- Instagram Saved (the export ZIP, or its JSON or HTML files) and TikTok Favorites (JSON)
 
 Titles, tags and the date you saved each bookmark are kept when the export includes them. An automatically created list will contain all the imported bookmarks.
 
 :::info
-All the URLs in the bookmarks file will be added automatically, you will not be able to pick and choose which bookmarks to import!
+You'll see how many bookmarks were found, and which lists they go into, before anything is imported. All of them are imported: you can't pick and choose.
 :::
 
 ## Import from Chrome
@@ -49,9 +49,10 @@ All the URLs in the bookmarks file will be added automatically, you will not be 
 
 ## Import from Instagram
 
-- In Instagram's [Accounts Center](https://accountscenter.instagram.com), go to "Your information and permissions" and export your information. Only "Saved" is needed. Pick `HTML` as the format and `All time` as the date range.
-- Unzip the file. Your saved posts are in `your_instagram_activity/saved/saved_posts.html`, and your collections in `saved_collections.html` next to it.
-- To import them, go to the settings and click "Instagram Saved". Select both files together to also get a list for each collection.
+- In Instagram's [Accounts Center](https://accountscenter.instagram.com), go to "Your information and permissions" and export your information. Only "Saved" is needed. Pick `JSON` as the format and `All time` as the date range. The HTML format works too, but it doesn't include the date you saved each post.
+- To import it, go to the settings, click "Instagram Saved" and choose the ZIP file you downloaded. Only your saved posts and collections are read from it, not your photos and videos, so a large export is fine. If your export came in several parts, select them all.
+- You can also unzip it and choose `saved_posts.json` and `saved_collections.json` from `your_instagram_activity/saved/` together.
+- Posts, reels and IGTV videos go into an "Instagram Saved" list, and the posts of each collection into a list under "Instagram Collections". Saved stories, profiles and posts that were removed can't be imported, and are counted before you import.
 
 ## Import from TikTok
 

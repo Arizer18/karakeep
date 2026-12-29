@@ -1,0 +1,45 @@
+[
+  {
+    "timestamp": 1590000000,
+    "label_values": [
+      { "label": "Name", "value": "CafÃ© ideas" },
+      { "label": "Type", "value": "Collection" },
+      { "label": "Privacy", "value": "Private" },
+      { "label": "Update time", "value": "1700000500" },
+      {
+        "title": "Media",
+        "dict": [
+          {
+            "title": "",
+            "dict": [
+              {
+                "label": "URL",
+                "value": "https://www.instagram.com/reel/AbCdEfGhIj1/",
+                "href": "https://www.instagram.com/reel/AbCdEfGhIj1/"
+              },
+              { "label": "Username", "value": "example_creator" }
+            ],
+            "timestamp": 1700000100
+          },
+          {
+            "title": "",
+            "dict": [
+              {
+                "label": "URL",
+                "value": "https://www.instagram.com/p/OnlyInFood3/",
+                "href": "https://www.instagram.com/p/OnlyInFood3/"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "timestamp": 1595000000,
+    "label_values": [
+      { "label": "Name", "value": "Empty" },
+      { "title": "Media", "dict": [] }
+    ]
+  }
+]

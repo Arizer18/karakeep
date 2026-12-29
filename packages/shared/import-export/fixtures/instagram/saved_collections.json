@@ -1,0 +1,46 @@
+{
+  "saved_saved_collections": [
+    {
+      "title": "Collection",
+      "string_map_data": {
+        "Name": { "value": "CafÃ© ideas" },
+        "Creation Time": { "timestamp": 1590000000 },
+        "Update Time": { "timestamp": 1700000500 }
+      }
+    },
+    {
+      "string_map_data": {
+        "Name": {
+          "value": "example_creator",
+          "href": "https://www.instagram.com/reel/AbCdEfGhIj1/"
+        },
+        "Added Time": { "timestamp": 1700000100 }
+      }
+    },
+    {
+      "string_map_data": {
+        "Name": {
+          "value": "food_account",
+          "href": "https://www.instagram.com/p/OnlyInFood3/"
+        },
+        "Added Time": { "timestamp": 1610000000 }
+      }
+    },
+    {
+      "title": "Collection",
+      "string_map_data": {
+        "Name": { "value": "Space" },
+        "Creation Time": { "timestamp": 1595000000 }
+      }
+    },
+    {
+      "string_map_data": {
+        "Name": {
+          "value": "example_creator",
+          "href": "https://www.instagram.com/reel/AbCdEfGhIj1/"
+        },
+        "Added Time": { "timestamp": 1700000200 }
+      }
+    }
+  ]
+}
