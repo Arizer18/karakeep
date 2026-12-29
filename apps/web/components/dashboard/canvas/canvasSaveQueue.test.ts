@@ -1,0 +1,172 @@
+import { describe, expect, it, vi } from "vitest";
+
+import type { CanvasItem } from "./CanvasItemView";
+import type { CanvasSaveHandlers, CanvasSnapshot } from "./canvasSaveQueue";
+import { createCanvasSaveQueue } from "./canvasSaveQueue";
+
+const note = (key: string, content: string): CanvasItem => ({
+  key,
+  bookmarkId: null,
+  kind: "note",
+  x: 0,
+  y: 0,
+  width: 200,
+  height: 120,
+  content,
+});
+
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (e: Error) => void;
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function setup() {
+  const snapshot: CanvasSnapshot = {
+    canvasId: "canvas-a",
+    items: [note("k1", "first")],
+    view: { x: 0, y: 0, zoom: 1 },
+  };
+  const handlers: CanvasSaveHandlers = {
+    saveItems: vi.fn().mockResolvedValue({ ok: true }),
+    saveViewport: vi.fn().mockResolvedValue({ ok: true }),
+    onSaving: vi.fn(),
+    onSaved: vi.fn(),
+    onError: vi.fn(),
+  };
+  const queue = createCanvasSaveQueue(
+    () => snapshot,
+    () => handlers,
+  );
+  return { snapshot, handlers, queue };
+}
+
+describe("createCanvasSaveQueue", () => {
+  it("sends items without client keys", async () => {
+    const { handlers, queue } = setup();
+    queue.markItemsDirty();
+    expect(await queue.flush()).toBe(true);
+    expect(handlers.saveItems).toHaveBeenCalledWith({
+      canvasId: "canvas-a",
+      items: [expect.not.objectContaining({ key: expect.anything() })],
+    });
+    expect(queue.isDirty()).toBe(false);
+  });
+
+  it("settle waits for a save that is already in flight", async () => {
+    const { handlers, queue } = setup();
+    const slow = deferred();
+    vi.mocked(handlers.saveItems).mockReturnValueOnce(slow.promise);
+
+    queue.markItemsDirty();
+    void queue.flush(); // the debounced autosave starts a save
+    let settled: boolean | undefined;
+    const switching = queue.settle().then((ok) => (settled = ok));
+
+    await Promise.resolve();
+    expect(settled).toBeUndefined(); // still waiting on the in-flight save
+    slow.resolve();
+    await switching;
+    expect(settled).toBe(true);
+  });
+
+  it("settle reports failure and keeps the edits pending (regression)", async () => {
+    const { snapshot, handlers, queue } = setup();
+    const slow = deferred();
+    vi.mocked(handlers.saveItems).mockReturnValueOnce(slow.promise);
+
+    queue.markItemsDirty();
+    void queue.flush();
+    const switching = queue.settle();
+    slow.reject(new Error("network down"));
+
+    // The switch must not go ahead...
+    expect(await switching).toBe(false);
+    expect(handlers.onError).toHaveBeenCalledWith(
+      "canvas-a",
+      expect.any(Error),
+    );
+    // ...and the edits for this canvas are still pending.
+    expect(queue.isDirty()).toBe(true);
+
+    // Retry sends the same canvas's latest items again.
+    snapshot.items = [note("k1", "first, edited")];
+    expect(await queue.flush()).toBe(true);
+    expect(handlers.saveItems).toHaveBeenLastCalledWith({
+      canvasId: "canvas-a",
+      items: [expect.objectContaining({ content: "first, edited" })],
+    });
+    expect(queue.isDirty()).toBe(false);
+    expect(await queue.settle()).toBe(true);
+  });
+
+  it("settle also saves edits made while a save was in flight", async () => {
+    const { snapshot, handlers, queue } = setup();
+    const slow = deferred();
+    vi.mocked(handlers.saveItems).mockReturnValueOnce(slow.promise);
+
+    queue.markItemsDirty();
+    const switching = queue.settle();
+    // The user keeps typing while the first save is in flight.
+    snapshot.items = [note("k1", "typed during save")];
+    queue.markItemsDirty();
+    slow.resolve();
+
+    expect(await switching).toBe(true);
+    expect(handlers.saveItems).toHaveBeenCalledTimes(2);
+    expect(handlers.saveItems).toHaveBeenLastCalledWith({
+      canvasId: "canvas-a",
+      items: [expect.objectContaining({ content: "typed during save" })],
+    });
+  });
+
+  it("runs saves in order so an older payload never lands last", async () => {
+    const { snapshot, handlers, queue } = setup();
+    const order: string[] = [];
+    const slow = deferred();
+    vi.mocked(handlers.saveItems)
+      .mockImplementationOnce(async (input) => {
+        await slow.promise;
+        order.push(input.items[0]!.content);
+      })
+      .mockImplementationOnce(async (input) => {
+        order.push(input.items[0]!.content);
+      });
+
+    queue.markItemsDirty();
+    void queue.flush();
+    snapshot.items = [note("k1", "newer")];
+    queue.markItemsDirty();
+    const second = queue.flush();
+    slow.resolve();
+    await second;
+    expect(order).toEqual(["first", "newer"]);
+  });
+
+  it("a failed viewport save doesn't block switching", async () => {
+    const { handlers, queue } = setup();
+    vi.mocked(handlers.saveViewport).mockRejectedValueOnce(new Error("nope"));
+    queue.markViewDirty();
+    expect(await queue.settle()).toBe(true);
+  });
+
+  it("does not resurrect edits for a canvas that was left (deleted)", async () => {
+    const { snapshot, handlers, queue } = setup();
+    const slow = deferred();
+    vi.mocked(handlers.saveItems).mockReturnValueOnce(slow.promise);
+
+    queue.markItemsDirty();
+    const pending = queue.flush();
+    // Deleting the canvas resets the queue and selects another one.
+    queue.reset();
+    snapshot.canvasId = "canvas-b";
+    slow.reject(new Error("Canvas not found"));
+
+    expect(await pending).toBe(true);
+    expect(queue.isDirty()).toBe(false);
+  });
+});

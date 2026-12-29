@@ -15,6 +15,7 @@ import {
   ClipboardList,
   Highlighter,
   Home,
+  LayoutDashboard,
   Search,
   Sparkles,
   Tag,
@@ -78,6 +79,11 @@ export default async function Dashboard({
         name: t("common.tags"),
         icon: <Tag size={18} />,
         path: "/dashboard/tags",
+      },
+      {
+        name: t("canvases.title"),
+        icon: <LayoutDashboard size={18} />,
+        path: "/dashboard/canvases",
       },
       {
         name: t("common.highlights"),
