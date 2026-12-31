@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 
 import { db } from "@karakeep/db";
 import { bookmarks, customPrompts, users } from "@karakeep/db/schema";
@@ -22,7 +22,7 @@ import { getBookmarkDomain } from "../../network";
 async function fetchBookmarkDetailsForSummary(bookmarkId: string) {
   const bookmark = await db.query.bookmarks.findFirst({
     where: eq(bookmarks.id, bookmarkId),
-    columns: { id: true, userId: true, type: true },
+    columns: { id: true, userId: true, type: true, summary: true },
     with: {
       link: {
         columns: {
@@ -82,6 +82,13 @@ export async function runSummarization(
   );
 
   const bookmarkData = await fetchBookmarkDetailsForSummary(bookmarkId);
+
+  if (bookmarkData.summary?.trim() && !job.data.overwriteExisting) {
+    logger.info(
+      `[inference][${jobId}] Bookmark ${bookmarkId} already has a summary. Skipping summary.`,
+    );
+    return "skipped";
+  }
 
   // Check user-level preference
   const userSettings = await db.query.users.findFirst({
@@ -180,13 +187,29 @@ export async function runSummarization(
     `[inference][${jobId}] Generated summary for bookmark "${bookmarkId}" using ${summaryResult.totalTokens} tokens.`,
   );
 
-  await db
+  // The user might have edited the summary while the model was running, so only
+  // replace the one this job started from.
+  const updated = await db
     .update(bookmarks)
     .set({
       summary: summaryResult.response,
       modifiedAt: new Date(),
     })
-    .where(eq(bookmarks.id, bookmarkId));
+    .where(
+      and(
+        eq(bookmarks.id, bookmarkId),
+        bookmarkData.summary === null
+          ? isNull(bookmarks.summary)
+          : eq(bookmarks.summary, bookmarkData.summary),
+      ),
+    )
+    .returning({ id: bookmarks.id });
+  if (updated.length === 0) {
+    logger.info(
+      `[inference][${jobId}] The summary of bookmark ${bookmarkId} changed while generating a new one. Keeping the current one.`,
+    );
+    return "skipped";
+  }
 
   await triggerSearchReindex(bookmarkId, {
     priority: job.priority,
