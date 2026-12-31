@@ -5,8 +5,9 @@ description: "Status, type, freshness, verification and review dates in Vaulter:
 # Vaulter: resource model
 
 You see and edit this information under **Resource** when you open a bookmark in
-the web app. Changing several bookmarks at once is not merged yet. In the
-mobile app and the REST API you can only archive and unarchive.
+the web app. To change several at once, select them and choose **Edit details**:
+only the fields you change are saved, and subject and use can't be set this way.
+In the mobile app and the REST API you can only archive and unarchive.
 
 ## One record
 
@@ -210,7 +211,7 @@ empty table with two indexes and doesn't change existing ones.
 On December 31, 2026 the migration and the removal of the table (see
 [Roll back](#roll-back)) were rehearsed on a copy of the live database. All
 checks passed, and every existing table kept its rows and values. The live
-database itself has not been migrated yet.
+database was migrated the same day, with the same result.
 
 ### Back up first
 
@@ -268,7 +269,9 @@ before and after.
   The number is the `when` value of 0106 in
   `packages/db/drizzle/meta/_journal.json`.
 
-Only the last way was part of the rehearsal.
+The last way was part of the rehearsal. Before the live migration, a full backup
+was also restored to a separate folder, where every table and file matched the
+original. The app itself was not started on it.
 
 ### Migration dates when merging upstream
 
