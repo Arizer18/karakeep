@@ -281,6 +281,7 @@ describe("conditions", () => {
     const now = new Date("2026-06-01T00:00:00Z");
     const due = addBookmark({}, {}, { reviewDueAt: now });
     addBookmark({}, {}, { reviewDueAt: new Date(now.getTime() + 1000) });
+    addBookmark({ archived: true }, {}, { reviewDueAt: now });
     addBookmark({}, {}, { reviewDueAt: null });
     addBookmark();
     addBookmark({ userId: otherUserId }, {}, { reviewDueAt: now });
