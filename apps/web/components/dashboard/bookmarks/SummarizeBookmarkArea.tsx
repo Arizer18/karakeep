@@ -32,6 +32,7 @@ function AISummary({
   readOnly?: boolean;
 }) {
   const { t } = useTranslation();
+  const clientConfig = useClientConfig();
   const [isExpanded, setIsExpanded] = React.useState(false);
   const { mutate: resummarize, isPending: isResummarizing } =
     useSummarizeBookmark({
@@ -72,19 +73,21 @@ function AISummary({
             <span className="flex justify-end gap-0.5 pt-2">
               {!readOnly && (
                 <>
-                  <IconTooltip label={t("actions.resummarize")}>
-                    <ActionButton
-                      variant="ghost"
-                      size="none"
-                      spinner={<LoadingSpinner className="size-4" />}
-                      className={ICON_CONTROL_CLASS}
-                      aria-label={t("actions.resummarize")}
-                      loading={isResummarizing}
-                      onClick={() => resummarize({ bookmarkId })}
-                    >
-                      <RefreshCw className="size-4" />
-                    </ActionButton>
-                  </IconTooltip>
+                  {clientConfig.inference.isConfigured && (
+                    <IconTooltip label={t("actions.resummarize")}>
+                      <ActionButton
+                        variant="ghost"
+                        size="none"
+                        spinner={<LoadingSpinner className="size-4" />}
+                        className={ICON_CONTROL_CLASS}
+                        aria-label={t("actions.resummarize")}
+                        loading={isResummarizing}
+                        onClick={() => resummarize({ bookmarkId })}
+                      >
+                        <RefreshCw className="size-4" />
+                      </ActionButton>
+                    </IconTooltip>
+                  )}
                   <IconTooltip label={t("actions.delete_summary")}>
                     <ActionButton
                       variant="ghost"
