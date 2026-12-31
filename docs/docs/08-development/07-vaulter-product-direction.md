@@ -33,13 +33,13 @@ fork's own pages are this one, the [resource model](./08-vaulter-resource-model.
 | Area | Purpose | State |
 | --- | --- | --- |
 | **Library** | Collect and store resources | **Exists.** Karakeep's library, plus canvases and matching of duplicate links |
-| **Intelligence** | Understand, classify, summarise and connect resources | **Started.** The [resource model](./08-vaulter-resource-model.md) is in development. Karakeep's AI tagging and summaries exist but are off |
+| **Intelligence** | Understand, classify, summarise and connect resources | **Started.** You can record and search status, type, subject, use, freshness and verification, see the [resource model](./08-vaulter-resource-model.md). Only the type and broken links are recognised automatically. Karakeep's AI tagging and summaries exist but are off |
 | **Projects** | Connect goals to relevant resources and find knowledge gaps | **Not built.** A manual list can look for [possible matches](./09-vaulter-search-limits.md#find-matches-on-a-list) |
 | **Actions** | Turn opportunities into work | **Not built** |
 | **Execution** | Hand selected work to Claude Code and Codex, and receive results | **Not built.** You can export selected bookmarks with **Export for agent** and pass the file on by hand. Nothing comes back automatically |
-| **Maintenance** | Review, verify and retire outdated resources | **Not built.** Review dates are part of the resource model. There are no reminders or scheduled checks |
+| **Maintenance** | Review, verify and retire outdated resources | **Started.** You can set a review date, mark a resource as reviewed, and search for due reviews and for outdated or broken resources. There are no reminders, scheduled checks or review queue |
 
-The resource model comes first because the other areas depend on it.
+The resource model came first because the other areas depend on it.
 
 ## Left out on purpose
 
