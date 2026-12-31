@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { getInMemoryDB } from "@karakeep/db/drizzle";
@@ -6,6 +6,7 @@ import {
   bookmarkAssets,
   bookmarkLinks,
   bookmarkLists,
+  bookmarkMetadata,
   bookmarks,
   bookmarksInLists,
   bookmarkTags,
@@ -18,11 +19,19 @@ import {
   visualCanvases,
   visualCanvasItems,
 } from "@karakeep/db/schema";
+import { parseSearchQuery } from "@karakeep/shared/searchQueryParser";
+import {
+  zFreshnessSchema,
+  zResourceStatusSchema,
+  zResourceTypeSchema,
+  zVerificationSchema,
+} from "@karakeep/shared/types/bookmarkMetadata";
 import { BookmarkTypes } from "@karakeep/shared/types/bookmarks";
 import { Matcher } from "@karakeep/shared/types/search";
 
 import { AuthedContext } from "../..";
 import { SmartList } from "../../models/lists";
+import { toBookmarkMetadata } from "../bookmarkMetadata";
 import { getBookmarksConditionFromMatcher } from "../search";
 import { getBookmarkIdsFromMatcher } from "../searchFilters";
 
@@ -1208,5 +1217,190 @@ describe("canvas matchers", () => {
     const preview = await SmartList.preview(mockCtx, "is:oncanvas -is:fav");
     expect(preview.count).toBe(1);
     expect(preview.sample.map((b) => b.id)).toEqual(["b1"]);
+  });
+});
+
+describe("metadata matchers", () => {
+  const ALL = ["b1", "b2", "b3", "b4", "b5", "b6"];
+  const PAST = new Date("2020-01-01");
+
+  // b2, b3 and b6 are archived, b5 has no metadata row, b7 is another user's.
+  beforeEach(async () => {
+    await mockCtx.db.insert(bookmarkMetadata).values([
+      {
+        bookmarkId: "b1",
+        userId: testUserId,
+        status: "try",
+        resourceType: "article",
+        subject: "Web Design",
+        reviewDueAt: PAST,
+      },
+      {
+        bookmarkId: "b2",
+        userId: testUserId,
+        status: "try",
+        freshness: "outdated",
+        subject: "web design",
+        reviewDueAt: PAST,
+      },
+      {
+        bookmarkId: "b4",
+        userId: testUserId,
+        status: "bogus",
+        verification: "verified",
+        subject: "Web",
+        reviewDueAt: new Date(Date.now() + 86_400_000),
+      },
+      {
+        bookmarkId: "b7",
+        userId: "other-user",
+        status: "try",
+        resourceType: "article",
+        freshness: "outdated",
+        verification: "verified",
+        subject: "Web Design",
+        reviewDueAt: PAST,
+      },
+    ]);
+    await mockCtx.db
+      .update(bookmarkLinks)
+      .set({ crawlStatus: "failure" })
+      .where(eq(bookmarkLinks.id, "b4"));
+  });
+
+  const search = async (query: string, ctx = mockCtx) => {
+    const { matcher, result, text } = parseSearchQuery(query);
+    expect({ result, text }).toEqual({ result: "full", text: "" });
+    return (await getBookmarkIdsFromMatcher(ctx, matcher)).sort();
+  };
+
+  it.each([
+    ["status:try", ["b1"]],
+    // An unknown stored value and a missing row are both the inbox.
+    ["status:inbox", ["b4", "b5"]],
+    ["status:archived", ["b2", "b3", "b6"]],
+    ["type:article", ["b1"]],
+    ["type:note", ["b3", "b5"]],
+    ["freshness:outdated", ["b2"]],
+    ["freshness:broken", ["b4"]],
+    ["freshness:uncertain", ["b1", "b3", "b5", "b6"]],
+    ["verification:verified", ["b4"]],
+    ["verification:unverified", ["b1", "b2", "b3", "b5", "b6"]],
+    // The whole subject, ignoring case
+    ['subject:"WEB design"', ["b1", "b2"]],
+    ["subject:web", ["b4"]],
+    ["subject:none", []],
+    // Not archived and not in the future
+    ["is:reviewdue", ["b1"]],
+  ])("%s, and its negation is everything else", async (query, expected) => {
+    expect(await search(query)).toEqual(expected);
+    expect(await search(`-${query}`)).toEqual(
+      ALL.filter((id) => !expected.includes(id)),
+    );
+  });
+
+  it("status:archived and is:archived agree", async () => {
+    expect(await search("status:archived")).toEqual(
+      await search("is:archived"),
+    );
+    expect(await search("-status:archived")).toEqual(
+      await search("-is:archived"),
+    );
+  });
+
+  it("matches exactly the values that are shown", async () => {
+    const rows = await mockCtx.db.query.bookmarks.findMany({
+      where: eq(bookmarks.userId, testUserId),
+      with: { link: true, metadata: true },
+    });
+    const shown = rows.map((b) => ({
+      id: b.id,
+      ...toBookmarkMetadata({ bookmark: b, link: b.link, row: b.metadata }),
+    }));
+    for (const [prefix, field, values] of [
+      ["status", "status", zResourceStatusSchema.options],
+      ["type", "resourceType", zResourceTypeSchema.options],
+      ["freshness", "freshness", zFreshnessSchema.options],
+      ["verification", "verification", zVerificationSchema.options],
+    ] as const) {
+      for (const value of values) {
+        expect(await search(`${prefix}:${value}`)).toEqual(
+          shown
+            .filter((b) => b[field] === value)
+            .map((b) => b.id)
+            .sort(),
+        );
+      }
+    }
+  });
+
+  it("only searches the caller's bookmarks", async () => {
+    const otherCtx: AuthedContext = {
+      ...mockCtx,
+      user: { ...mockCtx.user, id: "other-user" },
+    };
+    expect(await search("status:try", otherCtx)).toEqual(["b7"]);
+    expect(await search("-status:try", otherCtx)).toEqual([]);
+  });
+
+  it("works in smart lists, also through list: and negated", async () => {
+    await mockCtx.db.insert(bookmarkLists).values({
+      id: "l6",
+      userId: testUserId,
+      name: "to try",
+      icon: "🚀",
+      type: "smart",
+      query: "status:try type:article",
+    });
+    expect(await search('list:"to try"')).toEqual(["b1"]);
+    expect(await search('-list:"to try"')).toEqual(
+      ALL.filter((id) => id !== "b1"),
+    );
+    expect((await SmartList.preview(mockCtx, "status:inbox")).count).toBe(2);
+    expect(
+      await SmartList.getSizeForQuery(mockCtx, "l6", "status:archived", {
+        hideArchived: true,
+      }),
+    ).toBe(3);
+  });
+
+  it("never scans other users' rows", async () => {
+    const queries = [
+      "status:try",
+      "status:inbox",
+      "status:archived",
+      "type:article",
+      "freshness:broken",
+      "verification:verified",
+      "subject:web",
+      "is:reviewdue",
+    ].flatMap((query) => [query, `-${query}`]);
+    for (const query of queries) {
+      for (const preferOrderedScan of [false, true]) {
+        const { matcher } = parseSearchQuery(query);
+        const condition = await getBookmarksConditionFromMatcher(
+          mockCtx,
+          matcher!,
+          undefined,
+          { preferOrderedScan },
+        );
+        const statement = mockCtx.db
+          .select({ id: bookmarks.id })
+          .from(bookmarks)
+          .where(and(eq(bookmarks.userId, testUserId), condition))
+          .orderBy(desc(bookmarks.createdAt), desc(bookmarks.id))
+          .limit(20)
+          .getSQL();
+        const plan = mockCtx.db
+          .all<{ detail: string }>(sql`EXPLAIN QUERY PLAN ${statement}`)
+          .map((row) => row.detail);
+        const details = `${query}\n${plan.join("\n")}`;
+        expect(details).not.toMatch(/SCAN (bookmark|user)/);
+        // Every index search is by user or by primary key.
+        for (const step of plan.filter((d) => d.startsWith("SEARCH"))) {
+          expect(step).toMatch(/\((userId=\?|id=\?|bookmarkId=\?)/);
+        }
+      }
+    }
   });
 });

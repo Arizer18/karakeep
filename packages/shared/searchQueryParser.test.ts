@@ -10,6 +10,11 @@ describe("isArchiveOnlyQuery", () => {
     ["is:archived or is:fav", false],
     ["-is:archived", false],
     ['title:"is:archived"', false],
+    ["status:archived", true],
+    ["is:fav status:archived", true],
+    ["-status:archived", false],
+    ["status:archived or status:try", false],
+    ["-status:try", false],
     [null, false],
   ] as const)("%s requires archived bookmarks: %s", (query, expected) => {
     expect(isArchiveOnlyQuery(query)).toBe(expected);
@@ -974,6 +979,105 @@ describe("Search Query Parser", () => {
       result: "full",
       text: "canvas:",
       matcher: { type: "favourited", favourited: true },
+    });
+  });
+
+  test.each([
+    ["status:try", { type: "resourceStatus", status: "try" }],
+    ["status:inbox", { type: "resourceStatus", status: "inbox" }],
+    ["status:archived", { type: "resourceStatus", status: "archived" }],
+    ["type:article", { type: "resourceType", resourceType: "article" }],
+    ["freshness:outdated", { type: "freshness", freshness: "outdated" }],
+    [
+      "verification:verified",
+      { type: "verification", verification: "verified" },
+    ],
+    ["subject:design", { type: "subject", subject: "design" }],
+    ['subject:"Web design"', { type: "subject", subject: "Web design" }],
+    ["subject:type:article", { type: "subject", subject: "type:article" }],
+  ])("metadata qualifier %s", (query, matcher) => {
+    for (const [sign, inverse] of [
+      ["", false],
+      ["-", true],
+      ["!", true],
+    ] as const) {
+      expect(parseSearchQuery(`${sign}${query}`)).toEqual({
+        result: "full",
+        text: "",
+        matcher: { ...matcher, inverse },
+      });
+    }
+  });
+
+  test("is:reviewdue", () => {
+    expect(parseSearchQuery("is:reviewdue").matcher).toEqual({
+      type: "reviewDue",
+      reviewDue: true,
+    });
+    expect(parseSearchQuery("-is:reviewdue").matcher).toEqual({
+      type: "reviewDue",
+      reviewDue: false,
+    });
+  });
+
+  test("metadata qualifiers combine with text and groups", () => {
+    expect(
+      parseSearchQuery("grid (status:try or status:active) -type:video"),
+    ).toEqual({
+      result: "full",
+      text: "grid",
+      matcher: {
+        type: "and",
+        matchers: [
+          {
+            type: "or",
+            matchers: [
+              { type: "resourceStatus", status: "try", inverse: false },
+              { type: "resourceStatus", status: "active", inverse: false },
+            ],
+          },
+          { type: "resourceType", resourceType: "video", inverse: true },
+        ],
+      },
+    });
+  });
+
+  test.each([
+    "status:done",
+    "-status:done",
+    "status:Try",
+    "type:link",
+    "freshness:old",
+    "verification:yes",
+    "type:",
+    "type: article",
+    "subtype:article",
+    "statuses",
+  ])("%s stays plain text", (query) => {
+    expect(parseSearchQuery(query)).toEqual({
+      result: "full",
+      text: query,
+      matcher: undefined,
+    });
+  });
+
+  // Names like these worked unquoted before the metadata qualifiers existed.
+  test.each([
+    ["#type:article", { type: "tagName", tagName: "type:article" }],
+    ["tag:status:try", { type: "tagName", tagName: "status:try" }],
+    ["-list:subject:ux", { type: "listName", listName: "subject:ux" }],
+    ["title:freshness:x", { type: "title", title: "freshness:x" }],
+  ])("%s keeps the prefix in the name", (query, matcher) => {
+    expect(parseSearchQuery(`${query} is:fav`)).toEqual({
+      result: "full",
+      text: "",
+      matcher: {
+        type: "and",
+        matchers: [
+          { ...matcher, inverse: query.startsWith("-") },
+          { type: "favourited", favourited: true },
+        ],
+      },
     });
   });
 });

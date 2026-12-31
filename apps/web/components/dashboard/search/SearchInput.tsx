@@ -36,6 +36,7 @@ import type { ZBookmarkSearchScope } from "@karakeep/shared/types/bookmarks";
 
 import { EditListModal } from "../lists/EditListModal";
 import QueryExplainerTooltip from "./QueryExplainerTooltip";
+import { SearchFilterMenu } from "./SearchFilterMenu";
 import { SearchModeSelector } from "./SearchModeSelector";
 import { useSearchAutocomplete } from "./useSearchAutocomplete";
 
@@ -400,6 +401,7 @@ const SearchInput = React.forwardRef<
             />
           </Link>
         )}
+        <SearchFilterMenu query={value} onChange={handleValueChange} />
         {semanticSearchEnabled ? (
           <SearchModeSelector
             value={searchMode}
@@ -463,9 +465,9 @@ const SearchInput = React.forwardRef<
                 onBlur={handleBlur}
                 className={cn(
                   "h-10 min-w-0",
-                  semanticSearchEnabled ? "pr-20 sm:pr-36" : "pr-10",
+                  semanticSearchEnabled ? "pr-28 sm:pr-44" : "pr-[4.5rem]",
                   canSaveSearch &&
-                    (semanticSearchEnabled ? "pr-32 sm:pr-48" : "pr-24"),
+                    (semanticSearchEnabled ? "pr-40 sm:pr-56" : "pr-32"),
                   scope && "max-md:group-[:not(:focus-within)]:pr-0",
                   className,
                 )}

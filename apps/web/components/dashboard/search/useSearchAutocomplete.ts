@@ -3,11 +3,16 @@ import type { TFunction } from "i18next";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import {
+  BadgeCheck,
+  BookOpen,
+  CircleDot,
   Globe,
   History,
   LayoutDashboard,
+  Leaf,
   ListTree,
   RssIcon,
+  Shapes,
   Sparkles,
   Tag as TagIcon,
 } from "lucide-react";
@@ -86,6 +91,30 @@ const QUALIFIER_DESCRIPTIONS: Partial<
   "source:": {
     description: "search.is_from_source",
   },
+  "status:": {
+    description: "search.status_is",
+    negated: "search.status_is_not",
+  },
+  "type:": {
+    description: "search.resource_type_is",
+    negated: "search.resource_type_is_not",
+  },
+  "freshness:": {
+    description: "search.freshness_is",
+    negated: "search.freshness_is_not",
+  },
+  "verification:": {
+    description: "search.verification_is",
+    negated: "search.verification_is_not",
+  },
+  "subject:": {
+    description: "search.subject_is",
+    negated: "search.subject_is_not",
+  },
+  "is:reviewdue": {
+    description: "search.is_review_due",
+    negated: "search.is_not_review_due",
+  },
 };
 
 const SUGGESTION_GROUPS: Record<
@@ -101,6 +130,19 @@ const SUGGESTION_GROUPS: Record<
   },
   feed: { id: "feeds", labelKey: "search.feeds", Icon: RssIcon },
   source: { id: "sources", labelKey: "search.is_from_source", Icon: Globe },
+  status: { id: "statuses", labelKey: "search.status", Icon: CircleDot },
+  resourceType: {
+    id: "resource-types",
+    labelKey: "search.resource_type",
+    Icon: Shapes,
+  },
+  freshness: { id: "freshness", labelKey: "search.freshness", Icon: Leaf },
+  verification: {
+    id: "verification",
+    labelKey: "search.verification",
+    Icon: BadgeCheck,
+  },
+  subject: { id: "subjects", labelKey: "search.subject", Icon: BookOpen },
   qualifier: { id: "qualifiers", labelKey: "search.filters", Icon: Sparkles },
 };
 

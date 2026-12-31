@@ -1,5 +1,22 @@
+import {
+  zFreshnessSchema,
+  zResourceStatusSchema,
+  zResourceTypeSchema,
+  zVerificationSchema,
+} from "@karakeep/shared/types/bookmarkMetadata";
+
 export const ANY = "any";
 export const AGE_OPTIONS = ["<7d", "<30d", "<1y", ">30d", ">1y"] as const;
+
+// Qualifiers picked from a fixed set of values.
+export const METADATA_FILTERS = {
+  "status:": zResourceStatusSchema.options,
+  "type:": zResourceTypeSchema.options,
+  "freshness:": zFreshnessSchema.options,
+  "verification:": zVerificationSchema.options,
+} as const;
+export type MetadataFilter = keyof typeof METADATA_FILTERS;
+const METADATA_PREFIXES = Object.keys(METADATA_FILTERS) as MetadataFilter[];
 
 // Splits a query into its space separated terms, keeping quoted values whole.
 export const tokenize = (query: string): string[] =>
@@ -15,6 +32,46 @@ export const unquote = (value: string) => value.replace(/^"|"$/g, "");
 const NAMED = ["tag:", "list:", "#"];
 // Qualifiers the builder shows as a single "contains" field.
 const TEXT = ["title:", "url:"];
+
+/**
+ * Whether a query uses "or", "and" or brackets. Controls that rewrite single
+ * terms would change what the ones around them mean.
+ */
+export const isGroupedQuery = (query: string) =>
+  tokenize(query).some(
+    (tok) =>
+      /^(or|and)$/i.test(tok) || /[()]/.test(tok.replace(/"[^"]*"/g, "")),
+  );
+
+/** The value of the first plain (not negated) term for a qualifier, or ANY. */
+export const getTermValue = (query: string, prefix: string) =>
+  unquote(
+    tokenize(query)
+      .find((tok) => tok.startsWith(prefix) && tok.length > prefix.length)
+      ?.slice(prefix.length) ?? ANY,
+  );
+
+/** Replaces the plain terms for a qualifier. ANY only removes them. */
+export const setTermValue = (query: string, prefix: string, value: string) =>
+  [
+    ...tokenize(query).filter((tok) => !tok.startsWith(prefix)),
+    ...(value === ANY ? [] : [`${prefix}${value}`]),
+  ].join(" ");
+
+/** Whether a term such as "is:fav" is required, negated or absent. */
+export function getTermState(query: string, term: string) {
+  const token = tokenize(query).find((tok) => withoutNegation(tok) === term);
+  if (!token) {
+    return ANY;
+  }
+  return isNegated(token) ? "no" : "yes";
+}
+
+export const setTermState = (query: string, term: string, state: string) =>
+  [
+    ...tokenize(query).filter((tok) => withoutNegation(tok) !== term),
+    ...(state === ANY ? [] : [state === "no" ? `-${term}` : term]),
+  ].join(" ");
 
 /**
  * Whether the builder's controls can show all of a query. Anything else, such as
@@ -43,7 +100,18 @@ export function isQueryRepresentableInBuilder(query: string) {
       seen.add("age");
       return term.length > "age:".length;
     }
-    if (term === "is:fav" || term === "is:archived") {
+    const metadata = METADATA_PREFIXES.find((prefix) =>
+      term.startsWith(prefix),
+    );
+    if (metadata) {
+      if (isNegated(token) || seen.has(metadata)) {
+        return false;
+      }
+      seen.add(metadata);
+      const values: readonly string[] = METADATA_FILTERS[metadata];
+      return values.includes(term.slice(metadata.length));
+    }
+    if (["is:fav", "is:archived", "is:reviewdue"].includes(term)) {
       if (seen.has(term)) {
         return false;
       }
