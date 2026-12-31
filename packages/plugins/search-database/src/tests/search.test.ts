@@ -15,6 +15,7 @@ import { BookmarkTypes } from "@karakeep/shared/types/bookmarks";
 
 import {
   DatabaseSearchIndexClient,
+  MAX_FALLBACK_CANDIDATES,
   MAX_TERM_LENGTH,
   MAX_TERMS,
   parseTerms,
@@ -343,14 +344,161 @@ describe("DatabaseSearchIndexClient relevance", () => {
   });
 });
 
+describe("DatabaseSearchIndexClient fallback", () => {
+  // Ordered oldest to newest.
+  const LIBRARY = [
+    { id: "both-old", title: "Tomato soup", note: "a slow recipe" },
+    { id: "three", title: "Tomato soup recipe", note: "for winter" },
+    { id: "one-word", title: "Winter tyres" },
+    { id: "both-new", title: "Notes", note: "soup recipe" },
+    { id: "inside-words", title: "Souped-up preciped" },
+    { id: "cyrillic", title: "Рецепт супа", note: "Томаты" },
+    { id: "chinese", title: "关系数据库教程" },
+    { id: "foreign", title: "Tomato soup recipe", userId: OTHER_USER },
+  ];
+  const SENTENCE = "a tomato soup recipe from grandmother";
+  let fallback: DatabaseSearchIndexClient;
+
+  async function buildClient(
+    rows: { id: string; title: string; note?: string; userId?: string }[],
+  ) {
+    const db = getInMemoryDB(true);
+    await db.insert(users).values(
+      [USER, OTHER_USER].map((id) => ({
+        id,
+        name: id,
+        email: `${id}@example.com`,
+      })),
+    );
+    await db.insert(bookmarks).values(
+      rows.map((row, i) => ({
+        userId: USER,
+        type: BookmarkTypes.TEXT as const,
+        createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)),
+        ...row,
+      })),
+    );
+    return new DatabaseSearchIndexClient(db);
+  }
+
+  async function searchIds(
+    query: string,
+    options: Partial<SearchOptions> = {},
+    client = fallback,
+  ) {
+    const { hits } = await client.search({
+      userId: USER,
+      query,
+      rankByRelevance: true,
+      ...options,
+    });
+    return hits.map((hit) => hit.id);
+  }
+
+  beforeAll(async () => {
+    fallback = await buildClient(LIBRARY);
+  });
+
+  it("ranks bookmarks matching several words when nothing matches all", async () => {
+    expect(await searchIds(SENTENCE)).toEqual([
+      "three",
+      "both-old",
+      "both-new",
+    ]);
+  });
+
+  it("isn't used when a bookmark matches every term", async () => {
+    expect(await searchIds("tomato soup winter")).toEqual(["three"]);
+  });
+
+  it("isn't used for a page past the last strict match", async () => {
+    // One bookmark has all three words, others have two of them.
+    const query = "tomato soup winter";
+    expect(await searchIds(query, { limit: 1, offset: 0 })).toEqual(["three"]);
+    expect(await searchIds(query, { limit: 1, offset: 1 })).toEqual([]);
+    expect(await searchIds(`${query} grandmother`)).toContain("both-old");
+  });
+
+  it("pages through its results without repeats", async () => {
+    const pages = [];
+    for (let offset = 0; offset < 6; offset++) {
+      pages.push(...(await searchIds(SENTENCE, { limit: 1, offset })));
+    }
+    expect(pages).toEqual(["three", "both-old", "both-new"]);
+  });
+
+  it("sorts the same results by date when asked to", async () => {
+    expect(
+      await searchIds(SENTENCE, {
+        rankByRelevance: false,
+        sort: [{ field: "createdAt", order: "desc" }],
+      }),
+    ).toEqual(["both-new", "three", "both-old"]);
+    expect(
+      await searchIds(SENTENCE, {
+        rankByRelevance: false,
+        sort: [{ field: "createdAt", order: "asc" }],
+      }),
+    ).toEqual(["both-old", "three", "both-new"]);
+  });
+
+  it("keeps filters, exclusions and quoted phrases", async () => {
+    expect(
+      await searchIds(SENTENCE, {
+        filter: [{ type: "in", field: "id", values: ["both-new", "foreign"] }],
+      }),
+    ).toEqual(["both-new"]);
+    expect(await searchIds(`${SENTENCE} -winter`)).toEqual([
+      "both-old",
+      "both-new",
+    ]);
+    expect(await searchIds(`${SENTENCE} "slow recipe"`)).toEqual(["both-old"]);
+    expect(await searchIds(`${SENTENCE} "fast recipe"`)).toEqual([]);
+  });
+
+  it.each([
+    ["a single unknown word", "grandmother"],
+    ["one shared word", "winter holidays abroad"],
+    ["no shared word", "purple elephant dancing"],
+    ["shared stop words only", "what is for a the"],
+  ])("finds nothing for %s", async (_name, query) => {
+    expect(await searchIds(query)).toEqual([]);
+  });
+
+  it("matches tags and other fields together", async () => {
+    // Title "Weekend plans", tagged "hiking" and "outdoors".
+    expect(await searchIds("weekend hiking snow", {}, client)).toEqual([
+      "text-tagged",
+    ]);
+  });
+
+  it("works in other languages", async () => {
+    expect(await searchIds("рецепт томаты бабушка")).toEqual(["cyrillic"]);
+    expect(await searchIds("数据库 教程 视频")).toEqual(["chinese"]);
+  });
+
+  it("bounds what it ranks, preferring rarer matches", async () => {
+    const crowded = await buildClient([
+      { id: "rare", title: "Tomato soup recipe" },
+      ...Array.from({ length: MAX_FALLBACK_CANDIDATES + 20 }, (_, i) => ({
+        id: `common-${i}`,
+        title: "soup recipe",
+      })),
+    ]);
+    const ids = await searchIds(SENTENCE, {}, crowded);
+    expect(ids).toHaveLength(MAX_FALLBACK_CANDIDATES);
+    expect(ids[0]).toBe("rare");
+  });
+});
+
 describe("parseTerms", () => {
   it("parses words, phrases and exclusions", () => {
     expect(parseTerms(' foo -bar "a b" -"c d" - ""')).toEqual([
-      { text: "foo", exclude: false },
-      { text: "bar", exclude: true },
-      { text: "a b", exclude: false },
-      { text: "c d", exclude: true },
-      { text: "-", exclude: false },
+      { text: "foo", exclude: false, phrase: false },
+      { text: "bar", exclude: true, phrase: false },
+      { text: "a b", exclude: false, phrase: true },
+      { text: "c d", exclude: true, phrase: true },
+      { text: "-", exclude: false, phrase: false },
     ]);
   });
 
