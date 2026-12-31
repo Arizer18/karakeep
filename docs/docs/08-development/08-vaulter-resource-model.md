@@ -154,7 +154,11 @@ existing ones.
 A full backup is the database **and** the assets. The backups under
 **Settings > Backups** are not enough. They export links and notes with their title,
 tags, lists, note and archive flag. Uploaded files, summaries, favourites and
-highlights are missing, and so are the fields on this page.
+highlights are missing.
+
+**The in-app export and backup do not include the fields on this page.** Status,
+type, subject, application, freshness, verification and review dates are lost
+if you restore from them. Only a copy of the database keeps them.
 
 1. Stop the web app and the workers.
 2. Copy the database and check the copy:

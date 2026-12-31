@@ -30,19 +30,27 @@ Limits:
 - With Meilisearch, page text is searched too, but every word has to match and
   there is no second step.
 
-### Measured before the second step was built
+### Measured
 
-A simulation outside the app, with 27 links and 22 queries:
+How often the right bookmark was in the top 3, before and after the second step
+was added (commit `270331bc`):
 
-| Method | 10 keyword queries | 12 natural-language queries |
+| Queries | Before | After |
 | --- | --- | --- |
-| Every word has to match | 10 found | 0 found |
-| The same, plus page text, author and publisher | 10 found | 1 found |
-| Any word, ranked by rarity | 10 in the top 3 | 9 in the top 3 |
+| 10 keyword queries | 10 | 10 |
+| 12 sentences used for tuning | 0 | 4 |
+| 12 sentences kept apart | 2 | 9 |
 
-These numbers only show the direction. 23 of the 27 links were sample data, and
-the queries were written by the person measuring, after reading the titles. The
-ranking that was built is similar but stricter, as it needs two words.
+- The tuning sentences missed their target of 8. The misses come from the rule
+  that at least two words have to match.
+- The 9 of 12 is probably flattering, because the author of those sentences had
+  seen the page titles.
+- 6 queries with no right answer still returned nothing.
+- 1,405 queries that already had results returned exactly the same ones.
+
+The library had 27 links, mostly sample pages, so this says little about a real
+one. The numbers come from the sprint 4 report on this change, which ran the
+real search code. They were not measured again for this page.
 
 ## Find matches on a list
 
