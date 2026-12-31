@@ -42,6 +42,18 @@ export function shouldRetryCrawlStatusCode(statusCode: number | null): boolean {
 }
 
 /**
+ * Whether the status code says that the page isn't there (e.g. 404, 410 or
+ * 401), as opposed to a block or an outage that a retry may get past.
+ */
+export function isPageGoneStatusCode(statusCode: number | null): boolean {
+  return (
+    statusCode !== null &&
+    statusCode >= 400 &&
+    !shouldRetryCrawlStatusCode(statusCode)
+  );
+}
+
+/**
  * Turns the browser's own user agent into the one a regular (non-headless)
  * Chrome of the same version and platform would send: drops the "Headless"
  * marker and applies Chrome's user-agent reduction (minor version zeroed).
