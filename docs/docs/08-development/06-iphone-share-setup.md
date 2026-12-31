@@ -1,13 +1,14 @@
 # iPhone share sheet setup
 
-This page covers saving links from an iPhone into a self-hosted server with the
-share sheet. You can use the official Karakeep iOS app, or build the app from
-this repository yourself.
+This page covers saving links from an iPhone into your own Vaulter server with
+the share sheet. Vaulter is a fork of Karakeep and works with its apps. You can
+use the official Karakeep iOS app, or build the app from this repository
+yourself.
 
 ## Use the official app
 
 The [Karakeep iOS app](https://apps.apple.com/us/app/karakeep-app/id6479258022)
-works with any Karakeep server, including this fork. Its share extension is the
+works with any Karakeep server, including Vaulter. Its share extension is the
 code in `apps/mobile`, built with
 [expo-share-intent](https://github.com/achorein/expo-share-intent).
 
