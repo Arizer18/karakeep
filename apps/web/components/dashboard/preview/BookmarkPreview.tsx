@@ -69,6 +69,7 @@ import LinkContentSection, {
   useLinkSection,
 } from "./LinkContentSection";
 import { NoteEditor } from "./NoteEditor";
+import { ResourceMetadataSection } from "./ResourceMetadataSection";
 import { hostname } from "./SavedPageOverview";
 import { TextContentSection } from "./TextContentSection";
 
@@ -557,6 +558,7 @@ export default function BookmarkPreview({
       )}
       <SummarizeBookmarkArea bookmark={bookmark} readOnly={!isOwner} />
       <Separator />
+      {isOwner && <ResourceMetadataSection bookmark={bookmark} />}
       <div className="flex flex-col gap-1.5">
         <SidebarSectionHeading>{t("common.tags")}</SidebarSectionHeading>
         <BookmarkTagsEditor

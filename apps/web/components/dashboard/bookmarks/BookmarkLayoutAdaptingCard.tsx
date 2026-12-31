@@ -38,6 +38,10 @@ import {
 } from "@karakeep/shared/utils/bookmarkUtils";
 import { switchCase } from "@karakeep/shared/utils/switch";
 
+import {
+  getCardMetadata,
+  ResourceMetadataBadge,
+} from "../preview/ResourceMetadataBadge";
 import BookmarkActionBar, { FavouriteButton } from "./BookmarkActionBar";
 import BookmarkFavicon from "./BookmarkFavicon";
 import BookmarkFormattedCreatedAt from "./BookmarkFormattedCreatedAt";
@@ -157,6 +161,14 @@ function BottomRow({
             </span>
             <BookmarkFormattedCreatedAt createdAt={bookmark.createdAt} />
           </span>
+          {getCardMetadata(bookmark.metadata) && (
+            <span className="relative flex h-5 shrink-0 items-center pl-4">
+              <span aria-hidden className="absolute left-[5px]">
+                •
+              </span>
+              <ResourceMetadataBadge bookmark={bookmark} />
+            </span>
+          )}
         </div>
       </div>
       {tags && (
@@ -755,6 +767,11 @@ function CompactView({
         />
       )}
       <CompactRowActions bookmark={bookmark} />
+      {getCardMetadata(bookmark.metadata) && (
+        <span className={cn("flex shrink-0", CARD_META_CLASS)}>
+          <ResourceMetadataBadge bookmark={bookmark} />
+        </span>
+      )}
       <div
         className={cn(
           "hidden min-w-0 max-w-[20%] shrink-0 items-center gap-1.5 whitespace-nowrap sm:flex lg:max-w-[30%]",
