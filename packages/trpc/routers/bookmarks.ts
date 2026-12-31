@@ -79,6 +79,7 @@ import {
   router,
 } from "../index";
 import { triggerBookmarkEdited } from "../lib/bookmarkEvents";
+import { toBookmarkMetadata } from "../lib/bookmarkMetadata";
 import { RuleEngine } from "../lib/ruleEngine";
 import { getBookmarkIdsFromMatcher } from "../lib/searchFilters";
 import { reciprocalRankFusion } from "../lib/searchRanking";
@@ -406,10 +407,11 @@ export const bookmarksAppRouter = router({
             .all()[0];
 
           let content: ZBookmarkContent;
+          let link: typeof bookmarkLinks.$inferSelect | null = null;
 
           switch (input.type) {
             case BookmarkTypes.LINK: {
-              const link = tx
+              link = tx
                 .insert(bookmarkLinks)
                 .values({
                   id: bookmark.id,
@@ -496,6 +498,7 @@ export const bookmarksAppRouter = router({
             tags: [] as ZBookmarkTags[],
             assets: [],
             content,
+            metadata: toBookmarkMetadata({ bookmark, link, row: null }),
             ...bookmark,
           };
         },
