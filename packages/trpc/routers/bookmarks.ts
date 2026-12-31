@@ -21,7 +21,6 @@ import {
   buildCrawlIdempotencyKey,
   EmbeddingsQueue,
   LinkCrawlerQueue,
-  logEvent,
   LowPriorityCrawlerQueue,
   OpenAIQueue,
   QueuePriority,
@@ -79,6 +78,7 @@ import {
   emitRateLimitedEvent,
   router,
 } from "../index";
+import { triggerBookmarkEdited } from "../lib/bookmarkEvents";
 import { RuleEngine } from "../lib/ruleEngine";
 import { getBookmarkIdsFromMatcher } from "../lib/searchFilters";
 import { reciprocalRankFusion } from "../lib/searchRanking";
@@ -323,6 +323,11 @@ export const bookmarksAppRouter = router({
                 eq(bookmarks.id, alreadyExists.id),
               ),
             );
+          const resavedBookmark = await Bookmark.fromId(
+            ctx,
+            alreadyExists.id,
+            /* includeContent: */ false,
+          );
           await Promise.all([
             triggerSearchReindex(alreadyExists.id, {
               groupId: ctx.user.id,
@@ -341,6 +346,8 @@ export const bookmarksAppRouter = router({
             ...alreadyExists,
             ...resaved,
             modifiedAt: now,
+            // Its status follows from `archived`, which just changed.
+            metadata: resavedBookmark.asZBookmark().metadata,
             alreadyExists: true,
           };
         }
@@ -739,50 +746,10 @@ export const bookmarksAppRouter = router({
         )
       ).asZBookmark();
 
-      if (input.archived !== undefined) {
-        logEvent({
-          "event.name": "bookmark.archive",
-          "bookmark.id": input.bookmarkId,
-          "user.id": ctx.user.id,
-          "bookmark.archived": input.archived,
-        });
-      }
-      if (input.favourited !== undefined) {
-        logEvent({
-          "event.name": "bookmark.favorite",
-          "bookmark.id": input.bookmarkId,
-          "user.id": ctx.user.id,
-          "bookmark.favorited": input.favourited,
-        });
-      }
-
-      if (input.favourited === true || input.archived === true) {
-        await RuleEngine.triggerOnEvent(
-          updatedBookmark.userId,
-          input.bookmarkId,
-          [
-            ...(input.favourited === true ? ["favourited" as const] : []),
-            ...(input.archived === true ? ["archived" as const] : []),
-          ].map((t) => ({
-            type: t,
-          })),
-          undefined,
-          ctx.db,
-        );
-      }
-      await Promise.all([
-        triggerSearchReindex(input.bookmarkId, {
-          groupId: ctx.user.id,
-        }),
-        new WebhooksService(ctx.db).triggerWebhook(
-          input.bookmarkId,
-          "edited",
-          updatedBookmark.userId,
-          {
-            groupId: ctx.user.id,
-          },
-        ),
-      ]);
+      await triggerBookmarkEdited(ctx, input.bookmarkId, {
+        archived: input.archived,
+        favourited: input.favourited,
+      });
 
       return updatedBookmark;
     }),
