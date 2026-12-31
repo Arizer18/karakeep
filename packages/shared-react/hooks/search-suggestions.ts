@@ -88,6 +88,13 @@ export function useSearchSuggestions(query: string): SearchSuggestion[] {
       enabled: filter?.type === "feed",
     }),
   );
+  const { data: subjects } = useQuery(
+    api.bookmarkMetadata.subjects.queryOptions(undefined, {
+      enabled: filter?.type === "subject",
+      // Older servers don't have this: don't retry it.
+      retry: false,
+    }),
+  );
 
   return useMemo(() => {
     const sign = negated ? "-" : "";
@@ -161,6 +168,21 @@ export function useSearchSuggestions(query: string): SearchSuggestion[] {
             .map((source) => ({ id: source, name: source })),
         );
         break;
+      case "subject": {
+        // Like canvas:, subject: ignores case.
+        const seenNames = new Set<string>();
+        suggestions = suggestNames(
+          (subjects?.subjects ?? [])
+            .map((subject) => ({ id: subject, name: subject }))
+            .filter(matchesTyped)
+            .filter(({ name }) => {
+              const isNew = !seenNames.has(name.toLowerCase());
+              seenNames.add(name.toLowerCase());
+              return isNew;
+            }),
+        );
+        break;
+      }
       case "status":
       case "resourceType":
       case "freshness":
@@ -192,5 +214,15 @@ export function useSearchSuggestions(query: string): SearchSuggestion[] {
         insertText: `${sign}${qualifier}`,
         appendSpace: !qualifier.endsWith(":"),
       }));
-  }, [word, negated, filter, typedName, tags, lists, canvases, feeds]);
+  }, [
+    word,
+    negated,
+    filter,
+    typedName,
+    tags,
+    lists,
+    canvases,
+    feeds,
+    subjects,
+  ]);
 }

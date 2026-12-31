@@ -1515,6 +1515,7 @@
     "is_review_due": "Is due for review",
     "is_not_review_due": "Is not due for review",
     "filter_menu": "Filter bookmarks",
+    "clear_filters": "Clear filters",
     "filter_menu_grouped": "This search uses \"or\", \"and\" or brackets, so it can only be changed in the search box."
   },
   "preview": {

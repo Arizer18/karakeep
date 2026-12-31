@@ -9,6 +9,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useTranslation } from "@/lib/i18n/client";
+import { useQuery } from "@tanstack/react-query";
+
+import { useTRPC } from "@karakeep/shared-react/trpc";
+import { formatSearchValue } from "@karakeep/shared/searchQueryAutocomplete";
 
 import type { MetadataFilter } from "../lists/smartListBuilderQuery";
 import {
@@ -18,6 +22,7 @@ import {
   METADATA_FILTERS,
   setTermState,
   setTermValue,
+  tokenize,
 } from "../lists/smartListBuilderQuery";
 
 function FilterSelect({
@@ -56,9 +61,90 @@ function FilterSelect({
   );
 }
 
+const REVIEW_DUE = "is:reviewdue";
+
+// Subjects are any text, so the prefix keeps one named "any" apart from ANY.
+const SUBJECT = "subject:";
+
+function SubjectSelect({
+  id,
+  query,
+  onChange,
+  disabled,
+}: {
+  id: string;
+  query: string;
+  onChange: (query: string) => void;
+  disabled?: boolean;
+}) {
+  const { t } = useTranslation();
+  const api = useTRPC();
+  const { data } = useQuery(api.bookmarkMetadata.subjects.queryOptions());
+
+  const current = getTermValue(query, SUBJECT);
+  // Matching ignores case, so one option stands for all spellings.
+  const names = new Map<string, string>();
+  for (const name of [
+    ...(data?.subjects ?? []),
+    ...(current ? [current] : []),
+  ]) {
+    const key = name.toLowerCase();
+    // The query language can't express every name with a quote in it.
+    if (!names.has(key) && !name.includes('"')) {
+      names.set(key, name);
+    }
+  }
+  if (names.size === 0) {
+    return null;
+  }
+
+  return (
+    <FilterSelect
+      id={id}
+      disabled={disabled}
+      label={t("search.subject")}
+      value={current ? `${SUBJECT}${current.toLowerCase()}` : ANY}
+      onValueChange={(next) => {
+        const name = names.get(next.slice(SUBJECT.length));
+        onChange(
+          setTermValue(
+            query,
+            SUBJECT,
+            next === ANY || !name ? null : formatSearchValue(name),
+          ),
+        );
+      }}
+      options={[...names].map(([key, name]) => ({
+        value: `${SUBJECT}${key}`,
+        label: name,
+      }))}
+    />
+  );
+}
+
+/** Whether the query has any term that MetadataFilterFields shows. */
+export const hasMetadataFilters = (query: string) =>
+  clearMetadataFilters(query) !== tokenize(query).join(" ");
+
+export const clearMetadataFilters = (query: string) =>
+  setTermState(
+    tokenize(query)
+      .filter(
+        (tok) =>
+          !(tok.startsWith(SUBJECT) && tok.length > SUBJECT.length) &&
+          !Object.entries(METADATA_FILTERS).some(([prefix, values]) =>
+            values.some((value) => tok === `${prefix}${value}`),
+          ),
+      )
+      .join(" "),
+    REVIEW_DUE,
+    ANY,
+  );
+
 /**
- * Selects for status, type, freshness, verification and review. Like the smart
- * list builder, they read from the query and only rewrite their own terms.
+ * Selects for status, type, freshness, verification, subject and review. Like
+ * the smart list builder, they read from the query and only rewrite their own
+ * terms.
  */
 export function MetadataFilterFields({
   idPrefix,
@@ -80,9 +166,9 @@ export function MetadataFilterFields({
       id: `${idPrefix}-${filter.slice(0, -1)}`,
       disabled,
       // An unknown value typed by hand is plain text, not a filter.
-      value: values.includes(value) ? value : ANY,
+      value: value !== null && values.includes(value) ? value : ANY,
       onValueChange: (next: string) =>
-        onChange(setTermValue(query, filter, next)),
+        onChange(setTermValue(query, filter, next === ANY ? null : next)),
     };
   };
 
@@ -120,13 +206,19 @@ export function MetadataFilterFields({
           label: t(`resource.verification.${value}`),
         }))}
       />
+      <SubjectSelect
+        id={`${idPrefix}-subject`}
+        query={query}
+        onChange={onChange}
+        disabled={disabled}
+      />
       <FilterSelect
         id={`${idPrefix}-review-due`}
         disabled={disabled}
         label={t("search.review_due")}
-        value={getTermState(query, "is:reviewdue")}
+        value={getTermState(query, REVIEW_DUE)}
         onValueChange={(next) =>
-          onChange(setTermState(query, "is:reviewdue", next))
+          onChange(setTermState(query, REVIEW_DUE, next))
         }
         options={[
           { value: "yes", label: t("lists.builder.yes") },

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -10,14 +11,15 @@ import { useTranslation } from "@/lib/i18n/client";
 import { cn } from "@/lib/utils";
 import { SlidersHorizontal } from "lucide-react";
 
+import { isGroupedQuery } from "../lists/smartListBuilderQuery";
 import {
-  ANY,
-  getTermState,
-  getTermValue,
-  isGroupedQuery,
-  METADATA_FILTERS,
-} from "../lists/smartListBuilderQuery";
-import { MetadataFilterFields } from "./MetadataFilterFields";
+  clearMetadataFilters,
+  hasMetadataFilters,
+  MetadataFilterFields,
+} from "./MetadataFilterFields";
+
+export const SEARCH_QUERY_HELP_URL =
+  "https://docs.karakeep.com/help/search-query-language";
 
 /**
  * Filters a search by a bookmark's status, type, freshness and so on, for
@@ -32,11 +34,7 @@ export function SearchFilterMenu({
 }) {
   const { t } = useTranslation();
   const isGrouped = isGroupedQuery(query);
-  const isActive =
-    getTermState(query, "is:reviewdue") !== ANY ||
-    Object.entries(METADATA_FILTERS).some(([prefix, values]) =>
-      (values as readonly string[]).includes(getTermValue(query, prefix)),
-    );
+  const isActive = hasMetadataFilters(query);
 
   return (
     <Popover>
@@ -57,6 +55,7 @@ export function SearchFilterMenu({
       </PopoverTrigger>
       <PopoverContent
         align="end"
+        collisionPadding={8}
         className="grid w-80 max-w-[calc(100vw-2rem)] grid-cols-2 gap-3"
       >
         {isGrouped && (
@@ -70,6 +69,23 @@ export function SearchFilterMenu({
           onChange={onChange}
           disabled={isGrouped}
         />
+        {isActive && !isGrouped && (
+          <Button
+            type="button"
+            variant="outline"
+            className="col-span-2"
+            onClick={() => onChange(clearMetadataFilters(query))}
+          >
+            {t("search.clear_filters")}
+          </Button>
+        )}
+        <Link
+          href={SEARCH_QUERY_HELP_URL}
+          target="_blank"
+          className="col-span-2 py-2 text-center text-sm text-muted-foreground underline sm:hidden"
+        >
+          {t("search.query_language_help")}
+        </Link>
       </PopoverContent>
     </Popover>
   );

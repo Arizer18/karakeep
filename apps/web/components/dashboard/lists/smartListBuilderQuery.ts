@@ -20,7 +20,7 @@ const METADATA_PREFIXES = Object.keys(METADATA_FILTERS) as MetadataFilter[];
 
 // Splits a query into its space separated terms, keeping quoted values whole.
 export const tokenize = (query: string): string[] =>
-  query.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
+  query.match(/(?:[^\s"]+|"[^"]*"|")+/g) ?? [];
 
 export const isNegated = (token: string) => /^[-!]/.test(token);
 
@@ -30,8 +30,8 @@ export const unquote = (value: string) => value.replace(/^"|"$/g, "");
 
 // Qualifiers the builder shows as a list of picked names. "#" is short for "tag:".
 const NAMED = ["tag:", "list:", "#"];
-// Qualifiers the builder shows as a single "contains" field.
-const TEXT = ["title:", "url:"];
+// Qualifiers the builder shows as a single field with any value.
+const TEXT = ["title:", "url:", "subject:"];
 
 /**
  * Whether a query uses "or", "and" or brackets. Controls that rewrite single
@@ -43,19 +43,23 @@ export const isGroupedQuery = (query: string) =>
       /^(or|and)$/i.test(tok) || /[()]/.test(tok.replace(/"[^"]*"/g, "")),
   );
 
-/** The value of the first plain (not negated) term for a qualifier, or ANY. */
-export const getTermValue = (query: string, prefix: string) =>
-  unquote(
-    tokenize(query)
-      .find((tok) => tok.startsWith(prefix) && tok.length > prefix.length)
-      ?.slice(prefix.length) ?? ANY,
+/** The value of the first plain (not negated) term for a qualifier. */
+export function getTermValue(query: string, prefix: string): string | null {
+  const token = tokenize(query).find(
+    (tok) => tok.startsWith(prefix) && tok.length > prefix.length,
   );
+  return token ? unquote(token.slice(prefix.length)) : null;
+}
 
-/** Replaces the plain terms for a qualifier. ANY only removes them. */
-export const setTermValue = (query: string, prefix: string, value: string) =>
+/** Replaces the plain terms for a qualifier. Null only removes them. */
+export const setTermValue = (
+  query: string,
+  prefix: string,
+  value: string | null,
+) =>
   [
     ...tokenize(query).filter((tok) => !tok.startsWith(prefix)),
-    ...(value === ANY ? [] : [`${prefix}${value}`]),
+    ...(value === null ? [] : [`${prefix}${value}`]),
   ].join(" ");
 
 /** Whether a term such as "is:fav" is required, negated or absent. */
@@ -79,6 +83,10 @@ export const setTermState = (query: string, term: string, state: string) =>
  */
 export function isQueryRepresentableInBuilder(query: string) {
   const seen = new Set<string>();
+  // An unclosed quote is part of the value for the parser
+  if ((query.match(/"/g) ?? []).length % 2 === 1) {
+    return false;
+  }
   return tokenize(query).every((token) => {
     const term = withoutNegation(token);
     const named = NAMED.find((prefix) => term.startsWith(prefix));
