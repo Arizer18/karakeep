@@ -124,6 +124,7 @@
     "select_all": "Select all",
     "unselect_all": "Unselect all",
     "copy_link": "Copy link",
+    "export_for_agent": "Export for agent",
     "close_bulk_edit": "Close bulk edit",
     "bulk_edit": "Bulk edit",
     "manage_lists": "Manage lists",
@@ -1359,7 +1360,25 @@
     "no_lists_yet_description": "Manual lists hold the bookmarks you add to them. Smart lists fill themselves from a search.",
     "pinned": "Pinned",
     "smart_badge": "Smart",
-    "your_lists": "Your lists"
+    "your_lists": "Your lists",
+    "matches": {
+      "find": "Find matches",
+      "title": "Possible matches",
+      "description": "Your bookmarks that share words with this text. Only words are compared, so check that they fit.",
+      "goal": "What is this list for?",
+      "goal_placeholder": "e.g. Build a website that takes online payments",
+      "goal_not_saved": "Changes here aren't saved to the list.",
+      "no_goal": "Describe what this list is for to find matches.",
+      "none": "No possible matches",
+      "none_description": "None of your other bookmarks share enough words with this text. Try naming specific topics or tools.",
+      "failed": "Couldn't look for matches",
+      "matched_words": "Matched words: {{words}}",
+      "added": "Added",
+      "add_named": "Add {{name}}",
+      "added_named": "Added {{name}}",
+      "shared_list": "Others can see what you add to this list.",
+      "only_recent": "Only your most recent bookmarks were checked."
+    }
   },
   "tags": {
     "all_tags": "All tags",
@@ -1657,6 +1676,30 @@
       "bulk_tag_count": "{{count}} of {{total}}",
       "bulk_tag_add_to_all": "Add {{name}} to all",
       "bulk_edit_tags_title": "Edit tags of {{count}} bookmarks"
+    },
+    "export_pack": {
+      "title_one": "Export {{count}} bookmark for an agent",
+      "title_other": "Export {{count}} bookmarks for an agent",
+      "description": "Creates one file with your goal and the saved text of these bookmarks, for an AI tool like Claude Code or Codex.",
+      "objective": "Objective",
+      "objective_placeholder": "What should the agent do?",
+      "objective_required": "Say what the agent should do",
+      "context": "Context (optional)",
+      "constraints": "Constraints (optional)",
+      "expected_outcome": "Expected outcome (optional)",
+      "include_notes": "Include my private notes",
+      "include_notes_help": "Everything in the file goes to whichever AI tool you give it to.",
+      "loading": "Loading saved text…",
+      "size": "{{characters}} characters, about {{tokens}} tokens",
+      "truncated_one": "{{count}} bookmark is too long and will be cut. The file says where.",
+      "truncated_other": "{{count}} bookmarks are too long and will be cut. The file says where.",
+      "omitted_one": "Only the first {{max}} are included. {{count}} bookmark is left out.",
+      "omitted_other": "Only the first {{max}} are included. {{count}} bookmarks are left out.",
+      "failed": "Couldn't load everything for: {{titles}}. The file will say so.",
+      "try_again": "Try again",
+      "downloaded": "File downloaded",
+      "copied": "Copied to the clipboard",
+      "copy_failed": "Couldn't copy. Download the file instead."
     }
   },
   "toasts": {

@@ -127,6 +127,10 @@ export function buildCrawlIdempotencyKey(payload: ZCrawlLinkRequest): string {
 export const zOpenAIRequestSchema = z.object({
   bookmarkId: z.string(),
   type: z.enum(["summarize", "tag"]).default("tag"),
+  // Only for "summarize": replace a summary that's already there. Set only when
+  // someone explicitly asked for a new one; otherwise the job just fills a
+  // missing summary, as the existing one might have been written by the user.
+  overwriteExisting: z.boolean().optional(),
   // Precomputed embedding so tagging can find similar bookmarks via
   // search({vector}) without waiting for the vector to be indexed. Only set on
   // the embed -> tag path.

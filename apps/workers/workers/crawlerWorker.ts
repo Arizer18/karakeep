@@ -21,7 +21,7 @@ import * as path from "node:path";
 import * as os from "os";
 import { Transform } from "stream";
 import { pipeline } from "stream/promises";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNotNull, or, sql } from "drizzle-orm";
 import { fileTypeFromFile } from "file-type";
 
 import type { AssetMetadata, ZCrawlLinkRequest } from "@karakeep/shared-server";
@@ -84,6 +84,7 @@ import { withWorkerEventLog, withWorkerTracing } from "../workerTracing";
 import { getBookmarkDetails, updateAsset } from "../workerUtils";
 import { getGlobalBrowser } from "./utils/browser";
 import {
+  isPageGoneStatusCode,
   redactUrlCredentials,
   shouldRetryCrawlStatusCode,
   truncateUrl,
@@ -412,7 +413,7 @@ async function runCrawler(
       probeMetadataPromise,
     });
 
-    await enqueuePostCrawlJobs(ctx, job);
+    await enqueuePostCrawlJobs(ctx, job, page.keepSavedPage);
 
     // Do the archival as a separate last step as it has the potential for failure.
     // Skip archiving blocked/challenge pages so we don't store a bot wall (or
@@ -664,6 +665,20 @@ const handleAsAssetBookmark = traced(
 
 type DBAssetType = typeof assets.$inferInsert;
 
+async function hasSavedContent(ctx: CrawlContext): Promise<boolean> {
+  const link = await db.query.bookmarkLinks.findFirst({
+    where: and(
+      eq(bookmarkLinks.id, ctx.bookmarkId),
+      or(
+        isNotNull(bookmarkLinks.contentAssetId),
+        isNotNull(bookmarkLinks.htmlContent),
+      ),
+    ),
+    columns: { id: true },
+  });
+  return !!link;
+}
+
 interface CrawlAndParseUrlArgs {
   /** Asset ids from a previous crawl of this bookmark, replaced (and deleted) on success. */
   oldAssets: {
@@ -689,7 +704,12 @@ const crawlAndParseUrl = traced(
   async (
     ctx: CrawlContext,
     args: CrawlAndParseUrlArgs,
-  ): Promise<{ htmlContent: string; url: string; renderBlocked: boolean }> => {
+  ): Promise<{
+    htmlContent: string;
+    url: string;
+    renderBlocked: boolean;
+    keepSavedPage: boolean;
+  }> => {
     const { userId, jobId, bookmarkId, abortSignal, runProxy, log } = ctx;
     const {
       oldAssets,
@@ -818,17 +838,33 @@ const crawlAndParseUrl = traced(
       htmlContent = "";
       result.htmlContent = "";
     }
-    const renderBlocked =
+    const pageBlocked =
       shouldRetryCrawlStatusCode(statusCode) || renderIsChallengePage;
-    const discardBlockedContent = renderBlocked && !contentProvidedByAdapter;
     const renderRedirectedToRoot = isDeepPathRedirectedToRoot(
       ctx.url,
       browserUrl,
     );
+    // A recrawl that finds an error page (e.g. a 404), the site's homepage or
+    // no readable content instead of the saved page is handled like a blocked
+    // one, so that it doesn't replace what was saved from the real page.
+    const keepSavedPage =
+      previouslyCrawled &&
+      !precrawledArchiveAssetId &&
+      !contentProvidedByAdapter &&
+      !pageBlocked &&
+      (isPageGoneStatusCode(statusCode) ||
+        renderRedirectedToRoot ||
+        (!parsedReadableContent?.content && (await hasSavedContent(ctx))));
+    const renderBlocked = pageBlocked || keepSavedPage;
+    const discardBlockedContent = renderBlocked && !contentProvidedByAdapter;
     addLogFields<"crawlerWorker.run">({
-      "crawler.render_blocked": renderBlocked,
+      "crawler.render_blocked": pageBlocked,
     });
-    if (renderBlocked && contentProvidedByAdapter) {
+    if (keepSavedPage) {
+      log.info(
+        `The recrawl didn't find the saved page (status ${statusCode}, redirected to the site root: ${renderRedirectedToRoot}, readable: ${!!parsedReadableContent?.content}); keeping the saved metadata and content.`,
+      );
+    } else if (renderBlocked && contentProvidedByAdapter) {
       log.info(
         `The rendered page looks blocked (status ${statusCode}), but a site adapter provided content; keeping adapter content and discarding blocked browser captures.`,
       );
@@ -847,7 +883,8 @@ const crawlAndParseUrl = traced(
     }
     const meta = resolveMetadata(
       renderMeta,
-      probeMetadata,
+      // The probe likely got the same page as the render.
+      keepSavedPage ? null : probeMetadata,
       renderBlocked || renderRedirectedToRoot,
       { discardRender: discardBlockedContent },
     );
@@ -949,10 +986,11 @@ const crawlAndParseUrl = traced(
         discardBlockedContent ||
         htmlContentAssetInfo.result === "over_quota"
       ) {
-        // On a recrawl that hits a block wall with no adapter content, or whose
-        // content doesn't fit in the user's storage quota, keep previously
-        // extracted content/reader-view intact; on a first-time crawl, record
-        // the reader assessment without any content.
+        // On a recrawl that hits a block wall with no adapter content, doesn't
+        // find the saved page (see keepSavedPage), or whose content doesn't fit
+        // in the user's storage quota, keep previously extracted
+        // content/reader-view intact; on a first-time crawl, record the reader
+        // assessment without any content.
         txn
           .update(bookmarkLinks)
           .set(
@@ -1074,6 +1112,7 @@ const crawlAndParseUrl = traced(
       htmlContent,
       url: browserUrl,
       renderBlocked,
+      keepSavedPage,
     };
   },
 );
@@ -1244,11 +1283,13 @@ const storeOfflineCopies = traced(
 /**
  * Enqueues the follow-up work after a successful webpage crawl: inference
  * (tagging/summarization/embeddings), search reindexing, video download, and
- * the "crawled" webhook.
+ * the "crawled" webhook. When a recrawl kept the saved page there's nothing new
+ * to run inference on or to download a video from, so those jobs are skipped.
  */
 async function enqueuePostCrawlJobs(
   ctx: CrawlContext,
   job: DequeuedJob<ZCrawlLinkRequest>,
+  keepSavedPage: boolean,
 ): Promise<void> {
   const { bookmarkId, userId, url } = ctx;
   // Propagate priority to child jobs
@@ -1258,7 +1299,7 @@ async function enqueuePostCrawlJobs(
   };
 
   // Enqueue openai job (if not set, assume it's true for backward compatibility)
-  if (job.data.runInference !== false) {
+  if (job.data.runInference !== false && !keepSavedPage) {
     if (serverConfig.embedding.enableAutoIndexing) {
       await EmbeddingsQueue.enqueue(
         {
@@ -1289,7 +1330,7 @@ async function enqueuePostCrawlJobs(
   // Update the search index
   await triggerSearchReindex(bookmarkId, enqueueOpts);
 
-  if (serverConfig.crawler.downloadVideo) {
+  if (serverConfig.crawler.downloadVideo && !keepSavedPage) {
     // Trigger a potential download of a video from the URL
     await VideoWorkerQueue.enqueue(
       {

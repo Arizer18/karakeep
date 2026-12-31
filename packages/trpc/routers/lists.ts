@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { apiKeyScopesGrantScope } from "@karakeep/shared/types/apiKeys";
 import {
+  MAX_LIST_DESCRIPTION_LENGTH,
   zBookmarkListSchema,
   zEditBookmarkListSchemaWithValidation,
   zMergeListSchema,
@@ -18,6 +19,7 @@ import {
   createScopedAuthedProcedure,
   router,
 } from "../index";
+import { findBookmarksForGoal } from "../lib/projectMatching";
 import { ensureCanSaveSmartQuery } from "../lib/search";
 import { ListInvitation } from "../models/listInvitations";
 import { List, SmartList } from "../models/lists";
@@ -241,6 +243,45 @@ export const listsAppRouter = router({
     )
     .query(async ({ ctx, input }) => {
       return await SmartList.preview(ctx, input.query);
+    }),
+  // The caller's own bookmarks that share words with what the list is for, to
+  // pick from. It's only a comparison of words, and nothing is added or stored.
+  findMatches: listContentsProcedure
+    .input(
+      z.object({
+        listId: z.string(),
+        // Defaults to the list's description
+        goal: z.string().max(MAX_LIST_DESCRIPTION_LENGTH).optional(),
+      }),
+    )
+    .output(
+      z.object({
+        matches: z.array(
+          z.object({
+            bookmarkId: z.string(),
+            title: z.string().nullish(),
+            url: z.string().nullable(),
+            matchedWords: z.array(z.string()),
+          }),
+        ),
+        // Older bookmarks were left out, as there are too many to go over.
+        onlyRecent: z.boolean(),
+      }),
+    )
+    .use(ensureListAtLeastViewer)
+    .use(ensureListAtLeastEditor)
+    .query(async ({ ctx, input }) => {
+      if (ctx.list.type !== "manual") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Only manual lists can be matched with bookmarks",
+        });
+      }
+      return await findBookmarksForGoal(
+        ctx,
+        input.listId,
+        input.goal ?? ctx.list.asZBookmarkList().description ?? "",
+      );
     }),
 
   // Rss endpoints

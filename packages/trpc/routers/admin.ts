@@ -458,7 +458,13 @@ export const adminAppRouter = router({
       await Promise.all(
         bookmarkIds.map((b) =>
           OpenAIQueue.enqueue(
-            { bookmarkId: b.id, type: input.type },
+            {
+              bookmarkId: b.id,
+              type: input.type,
+              ...(input.type === "summarize"
+                ? { overwriteExisting: true }
+                : {}),
+            },
             {
               priority: QueuePriority.Low,
             },
@@ -1070,6 +1076,7 @@ export const adminAppRouter = router({
         {
           bookmarkId: input.bookmarkId,
           type: "summarize",
+          overwriteExisting: true,
         },
         {
           priority: QueuePriority.Low,
