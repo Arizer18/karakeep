@@ -977,46 +977,106 @@ describe("bad stored values", () => {
 });
 
 describe("privacy", () => {
-  test<CustomTestContext>("collaborators and public lists don't see metadata", async ({
+  // Every field set, with text that can't come from anywhere else.
+  async function addPrivate(owner: APICallerType, db: TestDB) {
+    const id = await addLink(owner);
+    await set(owner, id, {
+      status: "try",
+      resourceType: "workflow",
+      subject: "SecretSubject",
+      application: "SecretApplication",
+      freshness: "outdated",
+      verification: "verified",
+      reviewDueAt: FUTURE,
+      markReviewed: true,
+    });
+    await suggest(db, id, {
+      subject: "SecretSuggestedSubject",
+      application: "SecretSuggestedApplication",
+    });
+    return id;
+  }
+
+  function expectPrivate(response: unknown) {
+    const text = JSON.stringify(response);
+    for (const leak of [
+      "Secret",
+      "metadata",
+      "workflow",
+      "outdated",
+      "verified",
+      "lastReviewedAt",
+      "reviewDueAt",
+      "suggestions",
+      FUTURE.toISOString(),
+    ]) {
+      expect(text).not.toContain(leak);
+    }
+  }
+
+  test<CustomTestContext>("collaborators neither see nor change metadata", async ({
     apiCallers: [owner, viewer, editor],
+    db,
+  }) => {
+    const id = await addPrivate(owner, db);
+    const before = await meta(owner, id);
+    for (const [api, role] of [
+      [viewer, "viewer"],
+      [editor, "editor"],
+    ] as const) {
+      const listId = await share(owner, api, id, role);
+      const page = await api.bookmarks.getBookmarks({ listId });
+      expect(page.bookmarks).toHaveLength(1);
+      expectPrivate(page);
+      expectPrivate(await get(api, id));
+      expect(await subjects(api)).toEqual([]);
+      await expect(
+        set(api, id, { subject: "Theirs", status: "archived" }),
+      ).rejects.toThrow();
+      // The owner still sees it through the same shared list.
+      const mine = await owner.bookmarks.getBookmarks({ listId });
+      expect(mine.bookmarks[0].metadata).toEqual(before);
+    }
+  });
+
+  test<CustomTestContext>("public lists don't contain metadata", async ({
+    apiCallers: [owner],
     unauthedAPICaller,
     db,
   }) => {
-    const id = await addLink(owner);
-    await set(owner, id, { status: "try", subject: "Secret subject" });
-    await suggest(db, id, { subject: "Secret suggestion" });
-    const listId = await share(owner, viewer, id, "viewer");
-    const editorListId = await share(owner, editor, id, "editor");
-
-    for (const [api, list] of [
-      [viewer, listId],
-      [editor, editorListId],
-    ] as const) {
-      const single = await get(api, id);
-      const page = await api.bookmarks.getBookmarks({ listId: list });
-      expect(page.bookmarks).toHaveLength(1);
-      for (const b of [single, page.bookmarks[0]]) {
-        expect(b.metadata).toBeUndefined();
-        expect(JSON.stringify(b)).not.toContain("Secret");
-      }
-      await expect(set(api, id, { subject: "Theirs" })).rejects.toThrow();
-      expect(await subjects(api)).toEqual([]);
-      expect(await bySmartList(api, "status:try")).toEqual([]);
-      expect(await bySearch(api, `subject:"Secret subject"`)).toEqual([]);
-    }
-
+    const id = await addPrivate(owner, db);
+    const { id: listId } = await owner.lists.create({
+      name: "Public",
+      icon: "x",
+      type: "manual",
+    });
+    await owner.lists.addToList({ listId, bookmarkId: id });
     await owner.lists.edit({ listId, public: true });
-    const publicView =
+    const view =
       await unauthedAPICaller.publicBookmarks.getPublicBookmarksInList({
         listId,
       });
-    expect(publicView.bookmarks).toHaveLength(1);
-    expect(publicView.bookmarks[0]).not.toHaveProperty("metadata");
-    expect(JSON.stringify(publicView)).not.toContain("Secret");
+    expect(view.bookmarks.map((b) => b.id)).toEqual([id]);
+    expectPrivate(view);
+  });
 
-    // The owner still sees it through the same shared list.
-    const mine = await owner.bookmarks.getBookmarks({ listId });
-    expect(mine.bookmarks[0].metadata?.subject).toBe("Secret subject");
+  test<CustomTestContext>("search doesn't tell a collaborator the owner's values", async ({
+    apiCallers: [owner, viewer],
+    db,
+  }) => {
+    const id = await addPrivate(owner, db);
+    await share(owner, viewer, id, "viewer");
+    for (const query of [
+      "status:try",
+      "type:workflow",
+      "freshness:outdated",
+      "verification:verified",
+      "subject:SecretSubject",
+    ]) {
+      expect(await bySearch(owner, query), query).toEqual([id]);
+      expect(await bySearch(viewer, query), query).toEqual([]);
+      expect(await bySmartList(viewer, query), query).toEqual([]);
+    }
   });
 
   test<CustomTestContext>("subjects are distinct and the caller's own", async ({
