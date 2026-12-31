@@ -14,6 +14,8 @@
 
 Karakeep (previously Hoarder) is a self-hostable bookmark-everything app with a touch of AI for the data hoarders out there.
 
+> **This fork is Vaulter**, a personal resource library built on Karakeep. See its [product direction](docs/docs/08-development/07-vaulter-product-direction.md). Everything below describes Karakeep.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/static/img/screenshots/homepage-dark.png" />
   <img alt="Karakeep dashboard with saved links, tags, and lists" src="./screenshots/homepage.png" />
