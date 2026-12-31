@@ -2,6 +2,7 @@ import type { SQL } from "drizzle-orm";
 import {
   and,
   asc,
+  count,
   desc,
   eq,
   exists,
@@ -29,6 +30,11 @@ import {
   tagsOnBookmarks,
 } from "@karakeep/db/schema";
 import logger from "@karakeep/shared/logger";
+import {
+  extractSearchWords,
+  scoreLexicalMatch,
+  wordRarity,
+} from "@karakeep/shared/utils/lexicalRank";
 
 const SEARCHED_COLUMNS = [
   bookmarks.title,
@@ -46,6 +52,15 @@ const SEARCHED_COLUMNS = [
 export const MAX_TERMS = 20;
 export const MAX_TERM_LENGTH = 200;
 
+// Bounds of the ranked fallback (see rankedFallback): the words it looks for,
+// the bookmarks it reads and ranks, and how much of a text bookmark it reads.
+export const MAX_FALLBACK_WORDS = 12;
+export const MAX_FALLBACK_CANDIDATES = 200;
+const MAX_FALLBACK_TEXT_LENGTH = 10_000;
+// One shared word says little, so a sentence about something the library
+// doesn't have would still return whatever shares a common word with it.
+const MIN_FALLBACK_MATCHED_WORDS = 2;
+
 // A quoted phrase (closing quote optional) or a bare word, either one
 // optionally prefixed with "-" to exclude it.
 const TERM_REGEX = /(-?)"([^"]*)"?|(-?)(\S+)/g;
@@ -53,6 +68,7 @@ const TERM_REGEX = /(-?)"([^"]*)"?|(-?)(\S+)/g;
 interface SearchTerm {
   text: string;
   exclude: boolean;
+  phrase: boolean;
 }
 
 export function parseTerms(query: string): SearchTerm[] {
@@ -66,12 +82,16 @@ export function parseTerms(query: string): SearchTerm[] {
     terms.push({
       text: text.slice(0, MAX_TERM_LENGTH),
       exclude: (phraseMinus ?? wordMinus) === "-",
+      phrase: phrase !== undefined,
     });
   }
   return terms;
 }
 
-function termCondition(db: DB, term: SearchTerm): SQL {
+function termCondition(
+  db: DB,
+  term: Pick<SearchTerm, "text" | "exclude">,
+): SQL {
   // A subquery rather than a join, so bookmarks with several tags aren't
   // returned more than once.
   const matchingTags = db
@@ -96,6 +116,15 @@ function termCondition(db: DB, term: SearchTerm): SQL {
     ...SEARCHED_COLUMNS.map((column) => ciContains(column, term.text)),
     exists(matchingTags),
   )!;
+}
+
+// SQLite's LIKE only ignores the case of ASCII letters, so words with others
+// are also looked up capitalized.
+function caseVariants(word: string): string[] {
+  const capitalized = word.replace(/^./u, (letter) => letter.toUpperCase());
+  return /\P{ASCII}/u.test(word) && capitalized !== word
+    ? [word, capitalized]
+    : [word];
 }
 
 function filterCondition(filter: FilterQuery): SQL | null {
@@ -124,6 +153,9 @@ function filterCondition(filter: FilterQuery): SQL | null {
 // asset file names and tag names.
 // It's the fallback used when no dedicated search engine is configured, so
 // there's no separate index to maintain.
+//
+// Every term has to match. When that finds nothing at all, a query of several
+// words is answered with the bookmarks matching several of them instead.
 export class DatabaseSearchIndexClient implements SearchIndexClient {
   readonly skipsIndexing = true;
 
@@ -156,15 +188,18 @@ export class DatabaseSearchIndexClient implements SearchIndexClient {
       );
     }
 
-    const conditions: SQL[] = [eq(bookmarks.userId, options.userId)];
+    const scope: SQL[] = [eq(bookmarks.userId, options.userId)];
     for (const filter of options.filter ?? []) {
       const condition = filterCondition(filter);
       if (!condition) {
         return { hits: [], processingTimeMs: Date.now() - startMs };
       }
-      conditions.push(condition);
+      scope.push(condition);
     }
-    conditions.push(...terms.map((term) => termCondition(this.db, term)));
+    const conditions = [
+      ...scope,
+      ...terms.map((term) => termCondition(this.db, term)),
+    ];
 
     const order = options.sort?.[0]?.order === "asc" ? asc : desc;
     // Count each positive term at most once, even if both titles match.
@@ -199,7 +234,16 @@ export class DatabaseSearchIndexClient implements SearchIndexClient {
     if (options.offset !== undefined) {
       query = query.offset(options.offset);
     }
-    const rows = await query;
+    let rows = await query;
+
+    // An empty page past the last result isn't an empty search.
+    const mayFallBack =
+      rows.length === 0 &&
+      options.limit !== 0 &&
+      (!options.offset || !(await this.matchesAny(conditions)));
+    if (mayFallBack) {
+      rows = await this.rankedFallback(options, scope, terms);
+    }
 
     const processingTimeMs = Date.now() - startMs;
     logger.debug(
@@ -209,5 +253,197 @@ export class DatabaseSearchIndexClient implements SearchIndexClient {
       hits: rows,
       processingTimeMs,
     };
+  }
+
+  private async matchesAny(conditions: SQL[]): Promise<boolean> {
+    const rows = await this.db
+      .select({ id: bookmarks.id })
+      .from(bookmarks)
+      .leftJoin(bookmarkLinks, eq(bookmarkLinks.id, bookmarks.id))
+      .leftJoin(bookmarkTexts, eq(bookmarkTexts.id, bookmarks.id))
+      .leftJoin(bookmarkAssets, eq(bookmarkAssets.id, bookmarks.id))
+      .where(and(...conditions))
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  // Finds the bookmarks matching several words of a query that nothing matches
+  // in full. Quoted phrases, exclusions and filters still have to hold.
+  //
+  // SQL goes over the user's bookmarks (twice, like two more searches) and
+  // picks a bounded number of candidates by substring. Those are then ranked on
+  // whole words here. Paging slices the same ranking, so it never repeats hits.
+  private async rankedFallback(
+    options: SearchOptions,
+    scope: SQL[],
+    terms: SearchTerm[],
+  ): Promise<{ id: string; score: number }[]> {
+    const isLoose = (term: SearchTerm) => !term.exclude && !term.phrase;
+    const words = extractSearchWords(
+      terms
+        .filter(isLoose)
+        .map((term) => term.text)
+        .join(" "),
+    ).slice(0, MAX_FALLBACK_WORDS);
+    if (words.length < MIN_FALLBACK_MATCHED_WORDS) {
+      return [];
+    }
+
+    const where = and(
+      ...scope,
+      ...terms
+        .filter((term) => !isLoose(term))
+        .map((term) => termCondition(this.db, term)),
+    );
+    const hasWord = words.map(
+      (word) =>
+        sql`CASE WHEN ${or(
+          ...caseVariants(word).flatMap((text) => [
+            ...SEARCHED_COLUMNS.map((column) => ciContains(column, text)),
+            // Unlike the correlated subquery of termCondition, this one runs
+            // once per word rather than once per bookmark and word.
+            inArray(
+              bookmarks.id,
+              this.db
+                .select({ id: tagsOnBookmarks.bookmarkId })
+                .from(tagsOnBookmarks)
+                .innerJoin(
+                  bookmarkTags,
+                  eq(bookmarkTags.id, tagsOnBookmarks.tagId),
+                )
+                .where(
+                  and(
+                    eq(bookmarkTags.userId, options.userId),
+                    ciContains(bookmarkTags.name, text),
+                  ),
+                ),
+            ),
+          ]),
+        )} THEN 1 ELSE 0 END`,
+    );
+
+    const [counts] = await this.db
+      .select({
+        total: count(),
+        // One JSON array, as the number of columns isn't known statically.
+        matching: sql`json_array(${sql.join(
+          hasWord.map((matches) => sql`coalesce(sum(${matches}), 0)`),
+          sql`, `,
+        )})`.mapWith((value: string) => JSON.parse(value) as number[]),
+      })
+      .from(bookmarks)
+      .leftJoin(bookmarkLinks, eq(bookmarkLinks.id, bookmarks.id))
+      .leftJoin(bookmarkTexts, eq(bookmarkTexts.id, bookmarks.id))
+      .leftJoin(bookmarkAssets, eq(bookmarkAssets.id, bookmarks.id))
+      .where(where);
+    const found = words.flatMap((word, i) => {
+      const matching = counts!.matching[i]!;
+      return matching > 0
+        ? [
+            {
+              word,
+              matches: hasWord[i]!,
+              rarity: wordRarity(matching, counts!.total),
+            },
+          ]
+        : [];
+    });
+    if (found.length < MIN_FALLBACK_MATCHED_WORDS) {
+      return [];
+    }
+
+    const candidates = await this.db
+      .select({
+        id: bookmarks.id,
+        createdAt: bookmarks.createdAt,
+        title: bookmarks.title,
+        note: bookmarks.note,
+        summary: bookmarks.summary,
+        linkTitle: bookmarkLinks.title,
+        url: bookmarkLinks.url,
+        description: bookmarkLinks.description,
+        text: sql<
+          string | null
+        >`substr(${bookmarkTexts.text}, 1, ${MAX_FALLBACK_TEXT_LENGTH})`,
+        fileName: bookmarkAssets.fileName,
+      })
+      .from(bookmarks)
+      .leftJoin(bookmarkLinks, eq(bookmarkLinks.id, bookmarks.id))
+      .leftJoin(bookmarkTexts, eq(bookmarkTexts.id, bookmarks.id))
+      .leftJoin(bookmarkAssets, eq(bookmarkAssets.id, bookmarks.id))
+      .where(
+        and(
+          where,
+          sql`${sql.join(
+            found.map(({ matches }) => matches),
+            sql` + `,
+          )} >= ${MIN_FALLBACK_MATCHED_WORDS}`,
+        ),
+      )
+      .orderBy(
+        desc(
+          sql.join(
+            found.map(({ matches, rarity }) => sql`${matches} * ${rarity}`),
+            sql` + `,
+          ),
+        ),
+        desc(bookmarks.createdAt),
+        desc(bookmarks.id),
+      )
+      .limit(MAX_FALLBACK_CANDIDATES);
+    if (candidates.length === 0) {
+      return [];
+    }
+
+    const tags = new Map<string, string[]>();
+    for (const { bookmarkId, name } of await this.db
+      .select({
+        bookmarkId: tagsOnBookmarks.bookmarkId,
+        name: bookmarkTags.name,
+      })
+      .from(tagsOnBookmarks)
+      .innerJoin(bookmarkTags, eq(bookmarkTags.id, tagsOnBookmarks.tagId))
+      .where(
+        inArray(
+          tagsOnBookmarks.bookmarkId,
+          candidates.map((candidate) => candidate.id),
+        ),
+      )) {
+      tags.set(bookmarkId, [...(tags.get(bookmarkId) ?? []), name]);
+    }
+
+    const rarities = new Map(found.map(({ word, rarity }) => [word, rarity]));
+    const direction = options.sort?.[0]?.order === "asc" ? 1 : -1;
+    const offset = options.offset ?? 0;
+    return candidates
+      .map((candidate) => ({
+        id: candidate.id,
+        createdAt: candidate.createdAt.getTime(),
+        ...scoreLexicalMatch(
+          [...rarities.keys()],
+          [
+            { text: candidate.title, weight: 2 },
+            { text: candidate.linkTitle, weight: 2 },
+            { text: tags.get(candidate.id)?.join("\n"), weight: 2 },
+            { text: candidate.note },
+            { text: candidate.summary },
+            // Without the scheme, or "http" would be in every link.
+            { text: candidate.url?.replace(/^https?:\/\//i, "") },
+            { text: candidate.description },
+            { text: candidate.text },
+            { text: candidate.fileName },
+          ],
+          (word) => rarities.get(word)!,
+        ),
+      }))
+      .filter((hit) => hit.matchedWords.length >= MIN_FALLBACK_MATCHED_WORDS)
+      .sort(
+        (a, b) =>
+          (options.rankByRelevance ? b.score - a.score : 0) ||
+          direction * (a.createdAt - b.createdAt) ||
+          direction * (a.id < b.id ? -1 : 1),
+      )
+      .slice(offset, offset + (options.limit ?? MAX_FALLBACK_CANDIDATES))
+      .map(({ id, score }) => ({ id, score }));
   }
 }
