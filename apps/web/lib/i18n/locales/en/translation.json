@@ -2264,5 +2264,40 @@
         "space": "Space"
       }
     }
+  },
+  "resource": {
+    "status": {
+      "inbox": "Inbox",
+      "explore": "Explore",
+      "try": "Try",
+      "active": "Active",
+      "reference": "Reference",
+      "archived": "Archived"
+    },
+    "type": {
+      "repository": "Repository",
+      "tool": "Tool",
+      "documentation": "Documentation",
+      "tutorial": "Tutorial",
+      "article": "Article",
+      "paper": "Paper",
+      "video": "Video",
+      "workflow": "Workflow",
+      "idea": "Idea",
+      "inspiration": "Inspiration",
+      "note": "Note",
+      "other": "Other"
+    },
+    "freshness": {
+      "current": "Current",
+      "uncertain": "Uncertain",
+      "outdated": "Outdated",
+      "broken": "Broken"
+    },
+    "verification": {
+      "unverified": "Unverified",
+      "verified": "Verified",
+      "failed": "Failed"
+    }
   }
 }
