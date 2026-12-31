@@ -480,6 +480,147 @@
                 "assetType"
               ]
             }
+          },
+          "metadata": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "inbox",
+                  "explore",
+                  "try",
+                  "active",
+                  "reference",
+                  "archived"
+                ]
+              },
+              "resourceType": {
+                "type": "string",
+                "nullable": true,
+                "enum": [
+                  "repository",
+                  "tool",
+                  "documentation",
+                  "tutorial",
+                  "article",
+                  "paper",
+                  "video",
+                  "workflow",
+                  "idea",
+                  "inspiration",
+                  "note",
+                  "other",
+                  null
+                ]
+              },
+              "resourceTypeSource": {
+                "type": "string",
+                "nullable": true,
+                "enum": [
+                  "user",
+                  "url",
+                  null
+                ]
+              },
+              "subject": {
+                "type": "string",
+                "nullable": true
+              },
+              "application": {
+                "type": "string",
+                "nullable": true
+              },
+              "freshness": {
+                "type": "string",
+                "enum": [
+                  "current",
+                  "uncertain",
+                  "outdated",
+                  "broken"
+                ]
+              },
+              "freshnessSource": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "crawl",
+                  "default"
+                ]
+              },
+              "verification": {
+                "type": "string",
+                "enum": [
+                  "unverified",
+                  "verified",
+                  "failed"
+                ]
+              },
+              "lastReviewedAt": {
+                "type": "string",
+                "nullable": true,
+                "format": "date-time"
+              },
+              "lastVerifiedAt": {
+                "type": "string",
+                "nullable": true,
+                "format": "date-time"
+              },
+              "reviewDueAt": {
+                "type": "string",
+                "nullable": true,
+                "format": "date-time"
+              },
+              "suggestions": {
+                "type": "object",
+                "nullable": true,
+                "properties": {
+                  "resourceType": {
+                    "type": "string",
+                    "nullable": true,
+                    "enum": [
+                      "repository",
+                      "tool",
+                      "documentation",
+                      "tutorial",
+                      "article",
+                      "paper",
+                      "video",
+                      "workflow",
+                      "idea",
+                      "inspiration",
+                      "note",
+                      "other",
+                      null
+                    ]
+                  },
+                  "subject": {
+                    "type": "string",
+                    "nullable": true,
+                    "maxLength": 60
+                  },
+                  "application": {
+                    "type": "string",
+                    "nullable": true,
+                    "maxLength": 500
+                  }
+                }
+              }
+            },
+            "required": [
+              "status",
+              "resourceType",
+              "resourceTypeSource",
+              "subject",
+              "application",
+              "freshness",
+              "freshnessSource",
+              "verification",
+              "lastReviewedAt",
+              "lastVerifiedAt",
+              "reviewDueAt",
+              "suggestions"
+            ]
           }
         },
         "required": [

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { isAllowedBookmarkUrl } from "../utils/url";
+import { zBookmarkMetadataSchema } from "./bookmarkMetadata";
 import { zCursorV2 } from "./pagination";
 import { zAttachedByEnumSchema, zBookmarkTagSchema } from "./tags";
 
@@ -219,6 +220,8 @@ export const zBookmarkSchema = zBareBookmarkSchema.extend(
     tags: z.array(zBookmarkTagSchema),
     content: zBookmarkContentSchema,
     assets: z.array(zAssetSchema),
+    // Only for the bookmark's owner. Missing on servers that don't have it yet.
+    metadata: zBookmarkMetadataSchema.optional(),
   }).shape,
 );
 export type ZBookmark = z.infer<typeof zBookmarkSchema>;
