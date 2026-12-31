@@ -153,6 +153,34 @@ describe("Admin Routes", () => {
       );
     });
 
+    test<CustomTestContext>("asks to replace existing summaries when regenerating them", async ({
+      apiCallers,
+      db,
+    }) => {
+      const adminApi = await getAdminApi(db);
+      const bookmark = await apiCallers[0].bookmarks.createBookmark({
+        url: "https://example.com",
+        type: BookmarkTypes.LINK,
+      });
+      vi.clearAllMocks();
+
+      await adminApi.reRunInferenceOnAllBookmarks({
+        type: "summarize",
+        status: "all",
+      });
+      await adminApi.adminResummarizeBookmark({ bookmarkId: bookmark.id });
+
+      const payload = {
+        bookmarkId: bookmark.id,
+        type: "summarize",
+        overwriteExisting: true,
+      };
+      expect(testQueueMocks.openAIEnqueue.mock.calls).toEqual([
+        [payload, { priority: QueuePriority.Low }],
+        [payload, { priority: QueuePriority.Low, groupId: "admin" }],
+      ]);
+    });
+
     test<CustomTestContext>("filters recrawls using the bookmark modified date", async ({
       apiCallers,
       db,
