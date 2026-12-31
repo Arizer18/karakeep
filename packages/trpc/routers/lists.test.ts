@@ -9,6 +9,7 @@ import {
 import {
   bookmarkLinks,
   bookmarkLists,
+  bookmarks,
   bookmarkTags,
   tagsOnBookmarks,
   visualCanvases,
@@ -21,6 +22,7 @@ import {
   zNewBookmarkListSchema,
 } from "@karakeep/shared/types/lists";
 
+import { MAX_SCANNED_BOOKMARKS } from "../lib/projectMatching";
 import type { APICallerType, CustomTestContext } from "../testUtils";
 import { defaultBeforeEach, getApiKeyCallerForPlainKey } from "../testUtils";
 
@@ -1865,6 +1867,165 @@ describe("lists.stats", () => {
   });
 });
 
+describe("findMatches", () => {
+  const GOAL = "Fermenting vegetables at home";
+
+  async function addText(api: APICallerType, title: string, text = "-") {
+    const { id } = await api.bookmarks.createBookmark({
+      type: BookmarkTypes.TEXT,
+      title,
+      text,
+    });
+    return id;
+  }
+
+  async function createProject(api: APICallerType, description?: string) {
+    return await api.lists.create({
+      name: "Project",
+      icon: "🥬",
+      type: "manual",
+      description,
+    });
+  }
+
+  test<CustomTestContext>("matches the description and names the words", async ({
+    apiCallers: [api],
+  }) => {
+    const { id: listId } = await createProject(api, GOAL);
+    const title = await addText(api, "Fermenting basics");
+    const body = await addText(api, "Kimchi", "Salted vegetables, fermenting");
+    const tagged = await addText(api, "Sauerkraut");
+    await api.bookmarks.updateTags({
+      bookmarkId: tagged,
+      attach: [{ tagName: "vegetables" }],
+      detach: [],
+    });
+    await addText(api, "Car repair", "Do it at home");
+
+    const { matches, onlyRecent } = await api.lists.findMatches({ listId });
+    expect(onlyRecent).toBe(false);
+    expect(
+      Object.fromEntries(matches.map((m) => [m.bookmarkId, m.matchedWords])),
+    ).toEqual({
+      [title]: ["fermenting"],
+      [body]: ["fermenting", "vegetables"],
+      [tagged]: ["vegetables"],
+    });
+    expect(matches.find((m) => m.bookmarkId === title)?.title).toBe(
+      "Fermenting basics",
+    );
+  });
+
+  test<CustomTestContext>("a typed goal replaces the description and isn't saved", async ({
+    apiCallers: [api],
+  }) => {
+    const { id: listId } = await createProject(api, GOAL);
+    await addText(api, "Fermenting basics");
+    const car = await addText(api, "Car repair");
+
+    const { matches } = await api.lists.findMatches({
+      listId,
+      goal: "repair my car",
+    });
+    expect(matches.map((m) => m.bookmarkId)).toEqual([car]);
+    expect((await api.lists.get({ listId })).description).toBe(GOAL);
+  });
+
+  test<CustomTestContext>("leaves out members and archived bookmarks, and adds nothing", async ({
+    apiCallers: [api],
+  }) => {
+    const { id: listId } = await createProject(api, GOAL);
+    const member = await addText(api, "Fermenting one");
+    const archived = await addText(api, "Fermenting two");
+    const match = await addText(api, "Fermenting three");
+    await api.lists.addToList({ listId, bookmarkId: member });
+    await api.bookmarks.updateBookmark({
+      bookmarkId: archived,
+      archived: true,
+    });
+
+    const { matches } = await api.lists.findMatches({ listId });
+    expect(matches.map((m) => m.bookmarkId)).toEqual([match]);
+    expect((await api.lists.stats()).stats.get(listId)).toBe(1);
+
+    await api.lists.addToList({ listId, bookmarkId: match });
+    expect((await api.lists.findMatches({ listId })).matches).toEqual([]);
+  });
+
+  test<CustomTestContext>("no description or no match gives nothing", async ({
+    apiCallers: [api],
+  }) => {
+    await addText(api, "Fermenting basics");
+    const empty = await createProject(api);
+    const unrelated = await createProject(api, "Restore a sailing boat");
+    for (const { id: listId } of [empty, unrelated]) {
+      expect((await api.lists.findMatches({ listId })).matches).toEqual([]);
+    }
+  });
+
+  test<CustomTestContext>("smart lists are rejected", async ({
+    apiCallers: [api],
+  }) => {
+    const { id: listId } = await api.lists.create({
+      name: "Smart",
+      icon: "🧠",
+      type: "smart",
+      query: "is:fav",
+    });
+    await expect(
+      api.lists.findMatches({ listId, goal: GOAL }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  test<CustomTestContext>("everyone who can add only sees their own bookmarks", async ({
+    apiCallers: [owner, editor, viewer],
+  }) => {
+    const { id: listId } = await createProject(owner, GOAL);
+    const ownerMatch = await addText(owner, "Fermenting by owner");
+    const editorMatch = await addText(editor, "Fermenting by editor");
+    await addText(viewer, "Fermenting by viewer");
+
+    // Not a collaborator yet
+    await expect(editor.lists.findMatches({ listId })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+
+    await shareList(owner, editor, listId, "editor");
+    await shareList(owner, viewer, listId, "viewer");
+    const idsFor = async (api: APICallerType) =>
+      (await api.lists.findMatches({ listId })).matches.map(
+        (m) => m.bookmarkId,
+      );
+    expect(await idsFor(owner)).toEqual([ownerMatch]);
+    expect(await idsFor(editor)).toEqual([editorMatch]);
+    await expect(viewer.lists.findMatches({ listId })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+
+  test<CustomTestContext>("goes over the newest bookmarks of a big library", async ({
+    apiCallers: [api],
+    db,
+  }) => {
+    const { id: listId } = await createProject(api, GOAL);
+    const { id: userId } = await api.users.whoami();
+    await db.insert(bookmarks).values(
+      Array.from({ length: MAX_SCANNED_BOOKMARKS + 1 }, (_, i) => ({
+        id: `bulk-${i}`,
+        userId,
+        type: BookmarkTypes.TEXT as const,
+        // The oldest one, and one that isn't
+        title: i === 0 || i === 1 ? "Fermenting" : "Other",
+        createdAt: new Date(1_700_000_000_000 + i * 1000),
+      })),
+    );
+
+    const { matches, onlyRecent } = await api.lists.findMatches({ listId });
+    expect(onlyRecent).toBe(true);
+    expect(matches.map((m) => m.bookmarkId)).toEqual(["bulk-1"]);
+  });
+});
+
 describe("API key scopes", () => {
   const MATCH_ALL = "is:fav OR -is:fav";
 
@@ -1898,6 +2059,8 @@ describe("API key scopes", () => {
         api.previewSmartQuery({ query: MATCH_ALL }),
       getRssToken: (api: APICallerType["lists"]) =>
         api.getRssToken({ listId: manual.id }),
+      findMatches: (api: APICallerType["lists"]) =>
+        api.findMatches({ listId: manual.id, goal: "Test bookmark" }),
     };
     const writes = {
       regenRssToken: (api: APICallerType["lists"]) =>

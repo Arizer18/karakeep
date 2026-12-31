@@ -17,6 +17,7 @@ import {
   ListCollaboratorsIcons,
   ListPrivacyLabel,
 } from "./ListHeaderComponents";
+import { ListSuggestions } from "./ListSuggestions";
 
 export default function ListHeader({
   initialData,
@@ -50,6 +51,10 @@ export default function ListHeader({
     }
     return parseSearchQuery(list.query);
   }, [list.query]);
+
+  const canAddBookmarks =
+    list.type === "manual" &&
+    (list.userRole === "owner" || list.userRole === "editor");
 
   if (error) {
     // This is usually exercised during list deletions.
@@ -100,7 +105,8 @@ export default function ListHeader({
           </div>
         </div>
       </div>
-      <div className="flex shrink-0 items-center">
+      <div className="flex shrink-0 items-center gap-1">
+        {canAddBookmarks && <ListSuggestions list={list} />}
         <ListOptions list={list}>
           <Button variant="ghost">
             <MoreHorizontal className="size-6" />
