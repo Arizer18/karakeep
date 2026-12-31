@@ -2266,6 +2266,22 @@
     }
   },
   "resource": {
+    "title": "Resource",
+    "automatic": "Automatic",
+    "not_set": "Not set",
+    "save_failed": "Couldn't save. The previous value is back.",
+    "fields": {
+      "status": "Status",
+      "type": "Type",
+      "subject": "Subject",
+      "application": "Use for",
+      "freshness": "Freshness",
+      "verification": "Verification",
+      "reviewed": "Reviewed",
+      "review_due": "Review on"
+    },
+    "subject_placeholder": "Main topic",
+    "application_placeholder": "What could you use it for?",
     "status": {
       "inbox": "Inbox",
       "explore": "Explore",
@@ -2273,6 +2289,14 @@
       "active": "Active",
       "reference": "Reference",
       "archived": "Archived"
+    },
+    "status_help": {
+      "inbox": "Newly saved, not yet processed",
+      "explore": "Worth investigating",
+      "try": "Something I want to experiment with",
+      "active": "Currently using or implementing",
+      "reference": "Useful to retain, not necessarily actionable",
+      "archived": "No longer actively relevant"
     },
     "type": {
       "repository": "Repository",
@@ -2288,16 +2312,44 @@
       "note": "Note",
       "other": "Other"
     },
+    "type_automatic_help": "Worked out from the bookmark, where possible",
     "freshness": {
       "current": "Current",
       "uncertain": "Uncertain",
       "outdated": "Outdated",
       "broken": "Broken"
     },
+    "freshness_help": {
+      "current": "Still up to date",
+      "uncertain": "Not sure it still holds",
+      "outdated": "No longer up to date",
+      "broken": "No longer works"
+    },
+    "freshness_automatic_help": "Broken if the page can't be fetched, or else uncertain",
+    "source": {
+      "link": "from the link",
+      "automatic": "automatic",
+      "crawl": "page can't be fetched"
+    },
     "verification": {
       "unverified": "Unverified",
       "verified": "Verified",
       "failed": "Failed"
-    }
+    },
+    "verification_help": {
+      "unverified": "You haven't checked it",
+      "verified": "You checked it, and it holds up",
+      "failed": "You checked it, and it doesn't hold up"
+    },
+    "never": "Never",
+    "mark_reviewed": "Mark as reviewed",
+    "set_date": "Set a date",
+    "clear_date": "Clear review date",
+    "review_is_due": "due",
+    "suggestion": "AI suggestion:",
+    "use_suggestion": "Use",
+    "use_suggestion_for": "Use the suggestion for {{field}}",
+    "card_status": "Status: {{status}}",
+    "card_freshness": "Freshness: {{freshness}}"
   }
 }
