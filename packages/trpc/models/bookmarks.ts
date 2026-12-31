@@ -22,6 +22,7 @@ import {
   AssetTypes,
   bookmarkAssets,
   bookmarkLinks,
+  bookmarkMetadata,
   bookmarks,
   bookmarksInLists,
   bookmarkTags,
@@ -61,6 +62,7 @@ import { htmlToPlainText } from "@karakeep/shared-server/htmlToPlainText";
 import { AuthedContext } from "..";
 import { getPublicSignedAssetUrl } from "../lib/assetUrls";
 import { mapDBAssetTypeToUserType } from "../lib/attachments";
+import { toBookmarkMetadata } from "../lib/bookmarkMetadata";
 import { getPreferredLinkPreview } from "../lib/linkPreview";
 import { List } from "./lists";
 
@@ -77,6 +79,7 @@ function fetchFullBookmark(db: AuthedContext["db"], bookmarkId: string) {
       text: true,
       asset: true,
       assets: true,
+      metadata: true,
     },
   });
 }
@@ -104,11 +107,12 @@ type BookmarkQueryReturnType = Omit<
 interface HydrateBookmarkInput {
   bookmark: Omit<
     BookmarkQueryReturnType,
-    "tagsOnBookmarks" | "link" | "text" | "asset" | "assets"
+    "tagsOnBookmarks" | "link" | "text" | "asset" | "assets" | "metadata"
   >;
   link: BookmarkQueryReturnType["link"] | null;
   text: BookmarkQueryReturnType["text"] | null;
   asset: BookmarkQueryReturnType["asset"] | null;
+  metadata: BookmarkQueryReturnType["metadata"] | null;
   assets: {
     id: string;
     assetType: AssetTypes;
@@ -125,6 +129,7 @@ function hydrateZBookmark({
   link,
   text,
   asset,
+  metadata,
   assets: rawAssets,
   tags,
   htmlContent,
@@ -222,6 +227,7 @@ function hydrateZBookmark({
       fileName: a.fileName,
       size: a.size,
     })),
+    metadata: toBookmarkMetadata({ bookmark, link, row: metadata }),
     firstCreatedAt: bookmark.dbCreatedAt,
     ...bookmark,
   };
@@ -305,7 +311,8 @@ export class Bookmark extends BareBookmark {
     bookmark: BookmarkQueryReturnType,
     includeContent: boolean,
   ): Promise<ZBookmark> {
-    const { tagsOnBookmarks, link, text, asset, assets, ...rest } = bookmark;
+    const { tagsOnBookmarks, link, text, asset, assets, metadata, ...rest } =
+      bookmark;
     const htmlContent =
       link && includeContent
         ? await Bookmark.getBookmarkHtmlContent(
@@ -322,6 +329,7 @@ export class Bookmark extends BareBookmark {
       link,
       text,
       asset,
+      metadata,
       assets,
       tags: tagsOnBookmarks.map((t) => ({
         attachedBy: t.attachedBy,
@@ -359,6 +367,7 @@ export class Bookmark extends BareBookmark {
               },
             },
             assets: true,
+            metadata: true,
           },
         });
 
@@ -719,11 +728,13 @@ export class Bookmark extends BareBookmark {
           ...getTableColumns(bookmarkAssets),
           content: contentColumn(bookmarkAssets.content),
         },
+        bookmarkMetadata: getTableColumns(bookmarkMetadata),
       })
       .from(sq)
       .leftJoin(bookmarkLinks, eq(bookmarkLinks.id, sq.id))
       .leftJoin(bookmarkTexts, eq(bookmarkTexts.id, sq.id))
-      .leftJoin(bookmarkAssets, eq(bookmarkAssets.id, sq.id));
+      .leftJoin(bookmarkAssets, eq(bookmarkAssets.id, sq.id))
+      .leftJoin(bookmarkMetadata, eq(bookmarkMetadata.bookmarkId, sq.id));
 
     const rowsById = new Map<string, (typeof results)[number]>();
     for (const row of results) {
@@ -853,6 +864,7 @@ export class Bookmark extends BareBookmark {
         link: row.bookmarkLinks,
         text: row.bookmarkTexts,
         asset: row.bookmarkAssets,
+        metadata: row.bookmarkMetadata,
         assets: assetsByBookmarkId.get(row.bookmarksSq.id) ?? [],
         tags: tagsByBookmarkId.get(row.bookmarksSq.id) ?? [],
         htmlContent: htmlContentByBookmarkId.get(row.bookmarksSq.id) ?? null,
@@ -874,9 +886,10 @@ export class Bookmark extends BareBookmark {
     }
 
     // Collaborators shouldn't see owner-specific state such as favourites,
-    // archived flag, or personal notes.
+    // archived flag, personal notes, or metadata.
+    const { metadata: _metadata, ...bookmark } = this.bookmark;
     return {
-      ...this.bookmark,
+      ...bookmark,
       archived: false,
       favourited: false,
       note: null,
