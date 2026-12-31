@@ -2371,6 +2371,22 @@
     "use_suggestion": "Use",
     "use_suggestion_for": "Use the suggestion for {{field}}",
     "card_status": "Status: {{status}}",
-    "card_freshness": "Freshness: {{freshness}}"
+    "card_freshness": "Freshness: {{freshness}}",
+    "bulk": {
+      "action": "Edit details",
+      "title_one": "Edit details of {{count}} bookmark",
+      "title_other": "Edit details of {{count}} bookmarks",
+      "description": "Only the fields you change are saved.",
+      "not_yours_one": "{{count}} selected bookmark isn't yours and won't change.",
+      "not_yours_other": "{{count}} selected bookmarks aren't yours and won't change.",
+      "none_yours": "You can only edit the details of your own bookmarks.",
+      "no_change": "No change",
+      "clear_date": "Clear the date",
+      "apply": "Apply",
+      "updated_one": "Updated {{count}} bookmark",
+      "updated_other": "Updated {{count}} bookmarks",
+      "partly_failed": "Updated {{updated}} of {{total}}. The rest couldn't be saved.",
+      "try_again": "Try again"
+    }
   }
 }
