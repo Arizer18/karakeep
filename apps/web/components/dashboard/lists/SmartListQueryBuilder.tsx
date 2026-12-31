@@ -18,10 +18,14 @@ import { X } from "lucide-react";
 import { useBookmarkLists } from "@karakeep/shared-react/hooks/lists";
 
 import { ListNamePicker } from "./ListNamePicker";
+import { MetadataFilterFields } from "../search/MetadataFilterFields";
 import {
   AGE_OPTIONS,
   ANY,
+  getTermState,
+  isGroupedQuery,
   isNegated,
+  setTermState,
   tokenize,
   unquote,
   withoutNegation,
@@ -44,14 +48,6 @@ const quoteIfNeeded = (value: string) =>
     ? value
     : `"${value.replaceAll('"', "")}"`;
 
-function qualifierState(tokens: string[], term: string) {
-  const token = tokens.find((tok) => withoutNegation(tok) === term);
-  if (!token) {
-    return ANY;
-  }
-  return isNegated(token) ? "no" : "yes";
-}
-
 /**
  * Builds the simple cases of a smart list query. The query string stays the
  * source of truth: every control reads its value from it and only rewrites its
@@ -72,10 +68,7 @@ export function SmartListQueryBuilder({
   const tokens = tokenize(query);
   // The controls rewrite single terms, which would break "or", "and" or
   // brackets around them, so such a query is only edited as text.
-  const isGrouped = tokens.some(
-    (tok) =>
-      /^(or|and)$/i.test(tok) || /[()]/.test(tok.replace(/"[^"]*"/g, "")),
-  );
+  const isGrouped = isGroupedQuery(query);
 
   const replaceTokens = (
     shouldRemove: (token: string) => boolean,
@@ -86,12 +79,8 @@ export function SmartListQueryBuilder({
     );
   };
 
-  const setQualifier = (term: string, value: string) => {
-    replaceTokens(
-      (tok) => withoutNegation(tok) === term,
-      value === ANY ? [] : [value === "no" ? `-${term}` : term],
-    );
-  };
+  const setQualifier = (term: string, value: string) =>
+    onChange(setTermState(query, term, value));
 
   const namedTerms = (prefix: string) =>
     tokens
@@ -251,7 +240,7 @@ export function SmartListQueryBuilder({
         <Select
           // Radix opens on pointerdown, which a disabled fieldset doesn't stop
           disabled={isGrouped}
-          value={qualifierState(tokens, "is:fav")}
+          value={getTermState(query, "is:fav")}
           onValueChange={(value) => setQualifier("is:fav", value)}
         >
           <SelectTrigger id="smart-list-favourited">
@@ -266,7 +255,7 @@ export function SmartListQueryBuilder({
         </Label>
         <Select
           disabled={isGrouped}
-          value={qualifierState(tokens, "is:archived")}
+          value={getTermState(query, "is:archived")}
           onValueChange={(value) => setQualifier("is:archived", value)}
         >
           <SelectTrigger id="smart-list-archived">
@@ -301,6 +290,12 @@ export function SmartListQueryBuilder({
           </SelectContent>
         </Select>
       </div>
+      <MetadataFilterFields
+        idPrefix="smart-list"
+        query={query}
+        onChange={onChange}
+        disabled={isGrouped}
+      />
     </fieldset>
   );
 }

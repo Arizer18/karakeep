@@ -1,4 +1,9 @@
-# Personal Reference Library — V1 foundation
+# Vaulter: V1 foundation
+
+This page was written on December 22, 2026, when the project was called the
+Personal Reference Library.  It is now called Vaulter.  The plan and the video
+proposal below are kept as a record.  For what exists and what comes next, see
+the [product direction](./07-vaulter-product-direction.md).
 
 ## Baseline
 
@@ -48,7 +53,7 @@ Crawler   Inference   Search / embeddings
 | Canonical schema | `packages/db/schema.ts` | `bookmarks` holds shared state; `bookmarkLinks`, `bookmarkTexts`, `bookmarkAssets`, `assets`, tags, and list join tables hold the type-specific and relational data. Migrations are in `packages/db/drizzle/`. |
 | Metadata extraction | `apps/workers/workers/crawlerWorker.ts`, `crawler/localCrawler.ts`, `utils/html/*` | Link jobs crawl through Chromium when configured, or a browserless fallback; extracted title, description, favicon, images, readable content, screenshots, PDFs, and provider-specific metadata are associated with the existing bookmark. |
 | AI tagging and summaries | `apps/workers/workers/inference/inferenceWorker.ts`, `tagging.ts`, `summarize.ts` | OpenAI-compatible inference is optional. User settings, custom prompts, status fields, and reindexing are already implemented. |
-| Search and embeddings | `packages/trpc/lib/search.ts`, bookmark `searchBookmarks`; `apps/workers/workers/searchWorker.ts`, `embeddingsWorker.ts` | Full text uses the search plugin (normally Meilisearch). Semantic/hybrid retrieval uses the vector-store abstraction and reciprocal-rank fusion; neither requires changing bookmark records. |
+| Search and embeddings | `packages/trpc/lib/search.ts`, bookmark `searchBookmarks`; `apps/workers/workers/searchWorker.ts`, `embeddingsWorker.ts` | Full text uses the search plugin: Meilisearch or Turbopuffer if configured, otherwise the database itself ([limits](./09-vaulter-search-limits.md)). Semantic/hybrid retrieval uses the vector-store abstraction and reciprocal-rank fusion; neither requires changing bookmark records. |
 | Library presentation | `apps/web/app/dashboard/*`, `apps/web/components/dashboard/bookmarks/*`, `BookmarksGrid.tsx`, `BookmarkCard.tsx`, `LinkCard.tsx`, `AssetCard.tsx`, `TextCard.tsx` | The dashboard already distinguishes card types, has responsive grid behavior, a preview route/modal, hover-capable action controls, and view options. |
 | Lists and collections | `packages/trpc/routers/lists.ts`, `packages/trpc/models/lists.ts`, `apps/web/components/dashboard/lists/*` | Supports normal, smart, collaborative, and public lists through `bookmarkLists` plus `bookmarksInLists`; preserve this structure for collections. |
 | Worker orchestration | `apps/workers/index.ts` | Registers queues independently and allows workers to be enabled/disabled via configuration. |
@@ -58,8 +63,8 @@ Crawler   Inference   Search / embeddings
 
 ### Recommended isolated setup
 
-1. Install Node 26 and pnpm 11.28.9 (the repository pins both; check
-   `.nvmrc` and `package.json`).
+1. Install Node and pnpm in the versions the repository pins in `.nvmrc` and
+   `package.json`.
 2. Clone the repository and create a feature branch.
 3. Run `pnpm dev:worktree` from the repository root.  The script installs
    dependencies, creates `.env` with an isolated `DATA_DIR` and secret,
@@ -78,11 +83,15 @@ downloaded by Corepack.  Its active baseline is at
 Docker is required for the one-command `./start-dev.sh` workflow and the
 Docker Compose development stack.  It provides Meilisearch and headless
 Chrome.  Without Docker, `pnpm dev:worktree` remains useful with seeded data,
-but full-text search is disabled (no `MEILI_ADDR`) and new-link crawling runs
-without a configured remote Chrome.  Configure an inference API key only when
-testing AI features.
+but without `MEILI_ADDR` search uses the database and doesn't cover the text of
+saved pages ([limits](./09-vaulter-search-limits.md)), and new-link crawling
+runs without a configured remote Chrome.  Configure an inference API key only
+when testing AI features.
 
 ## Proposed UI customization plan
+
+Canvases were added after this plan was written, so its last word on them in
+step 5 no longer holds.
 
 1. **Baseline visual mode:** add an opt-in library display mode at the web
    card/grid layer, without changing queries, routes, APIs, or schema.  Favor
@@ -161,8 +170,8 @@ not proposed for Karakeep.
   copyright, or user expectations.  Keep processing explicit, respect
   jurisdiction/platform terms, and retain source attribution.
 - **Crawling/search:** headless Chrome and Meilisearch are optional in local
-  development but needed to validate complete link-ingestion and full-text
-  flows.  AI tagging/summarization and embeddings also require configured
+  development but needed to validate complete link-ingestion and page-text
+  search.  AI tagging/summarization and embeddings also require configured
   providers.
 - **Compatibility:** existing mobile and extension clients consume the same
   tRPC/API contracts.  UI-first changes should remain server-compatible and

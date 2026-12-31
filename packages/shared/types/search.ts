@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+import {
+  zFreshnessSchema,
+  zResourceStatusSchema,
+  zResourceTypeSchema,
+  zVerificationSchema,
+} from "./bookmarkMetadata";
 import { BookmarkTypes, zBookmarkSourceSchema } from "./bookmarks";
 
 const zTagNameMatcher = z.object({
@@ -117,6 +123,43 @@ const zSourceMatcher = z.object({
   inverse: z.boolean(),
 });
 
+// These match what the bookmark shows its owner, including derived values.
+const zResourceStatusMatcher = z.object({
+  type: z.literal("resourceStatus"),
+  status: zResourceStatusSchema,
+  inverse: z.boolean(),
+});
+
+// Not to be confused with "type", which is link, text or asset.
+const zResourceTypeMatcher = z.object({
+  type: z.literal("resourceType"),
+  resourceType: zResourceTypeSchema,
+  inverse: z.boolean(),
+});
+
+const zFreshnessMatcher = z.object({
+  type: z.literal("freshness"),
+  freshness: zFreshnessSchema,
+  inverse: z.boolean(),
+});
+
+const zVerificationMatcher = z.object({
+  type: z.literal("verification"),
+  verification: zVerificationSchema,
+  inverse: z.boolean(),
+});
+
+const zSubjectMatcher = z.object({
+  type: z.literal("subject"),
+  subject: z.string(),
+  inverse: z.boolean(),
+});
+
+const zReviewDueMatcher = z.object({
+  type: z.literal("reviewDue"),
+  reviewDue: z.boolean(),
+});
+
 const zNonRecursiveMatcher = z.union([
   zTagNameMatcher,
   zListNameMatcher,
@@ -137,6 +180,12 @@ const zNonRecursiveMatcher = z.union([
   zHasNotesMatcher,
   zHasHighlightsMatcher,
   zSourceMatcher,
+  zResourceStatusMatcher,
+  zResourceTypeMatcher,
+  zFreshnessMatcher,
+  zVerificationMatcher,
+  zSubjectMatcher,
+  zReviewDueMatcher,
 ]);
 
 type NonRecursiveMatcher = z.infer<typeof zNonRecursiveMatcher>;
@@ -166,6 +215,12 @@ export const zMatcherSchema: z.ZodType<Matcher> = z.lazy(() => {
     zHasNotesMatcher,
     zHasHighlightsMatcher,
     zSourceMatcher,
+    zResourceStatusMatcher,
+    zResourceTypeMatcher,
+    zFreshnessMatcher,
+    zVerificationMatcher,
+    zSubjectMatcher,
+    zReviewDueMatcher,
     z.object({
       type: z.literal("and"),
       matchers: z.array(zMatcherSchema),

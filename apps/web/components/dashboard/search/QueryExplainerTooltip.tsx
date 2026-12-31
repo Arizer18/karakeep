@@ -255,6 +255,73 @@ function MatcherComp({ matcher }: { matcher: Matcher }) {
           <TableCell>{matcher.source}</TableCell>
         </TableRow>
       );
+    case "resourceStatus":
+      return (
+        <TableRow>
+          <TableCell>
+            {matcher.inverse
+              ? t("search.status_is_not")
+              : t("search.status_is")}
+          </TableCell>
+          <TableCell>{t(`resource.status.${matcher.status}`)}</TableCell>
+        </TableRow>
+      );
+    case "resourceType":
+      return (
+        <TableRow>
+          <TableCell>
+            {matcher.inverse
+              ? t("search.resource_type_is_not")
+              : t("search.resource_type_is")}
+          </TableCell>
+          <TableCell>{t(`resource.type.${matcher.resourceType}`)}</TableCell>
+        </TableRow>
+      );
+    case "freshness":
+      return (
+        <TableRow>
+          <TableCell>
+            {matcher.inverse
+              ? t("search.freshness_is_not")
+              : t("search.freshness_is")}
+          </TableCell>
+          <TableCell>{t(`resource.freshness.${matcher.freshness}`)}</TableCell>
+        </TableRow>
+      );
+    case "verification":
+      return (
+        <TableRow>
+          <TableCell>
+            {matcher.inverse
+              ? t("search.verification_is_not")
+              : t("search.verification_is")}
+          </TableCell>
+          <TableCell>
+            {t(`resource.verification.${matcher.verification}`)}
+          </TableCell>
+        </TableRow>
+      );
+    case "subject":
+      return (
+        <TableRow>
+          <TableCell>
+            {matcher.inverse
+              ? t("search.subject_is_not")
+              : t("search.subject_is")}
+          </TableCell>
+          <TableCell>{matcher.subject}</TableCell>
+        </TableRow>
+      );
+    case "reviewDue":
+      return (
+        <TableRow>
+          <TableCell colSpan={2} className="text-center">
+            {matcher.reviewDue
+              ? t("search.is_review_due")
+              : t("search.is_not_review_due")}
+          </TableCell>
+        </TableRow>
+      );
     default: {
       const _exhaustiveCheck: never = matcher;
       return null;

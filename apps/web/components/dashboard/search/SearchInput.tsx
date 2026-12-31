@@ -36,6 +36,7 @@ import type { ZBookmarkSearchScope } from "@karakeep/shared/types/bookmarks";
 
 import { EditListModal } from "../lists/EditListModal";
 import QueryExplainerTooltip from "./QueryExplainerTooltip";
+import { SEARCH_QUERY_HELP_URL, SearchFilterMenu } from "./SearchFilterMenu";
 import { SearchModeSelector } from "./SearchModeSelector";
 import { useSearchAutocomplete } from "./useSearchAutocomplete";
 
@@ -387,11 +388,12 @@ const SearchInput = React.forwardRef<
         ) : null}
         {/* The explainer shows nothing for an empty query, which would leave an
             empty link that only shows up as a dark square on hover */}
+        {/* On phones there's only room for the filter menu, which links there too */}
         {parsedValue.result !== "invalid" && (
           <Link
-            href="https://docs.karakeep.com/help/search-query-language"
+            href={SEARCH_QUERY_HELP_URL}
             target="_blank"
-            className="flex size-7 shrink-0 items-center justify-center rounded-md stroke-foreground transition-colors hover:bg-background/80"
+            className="flex size-7 shrink-0 items-center justify-center rounded-md stroke-foreground transition-colors hover:bg-background/80 max-sm:hidden"
           >
             <QueryExplainerTooltip
               parsedSearchQuery={parsedValue}
@@ -400,6 +402,7 @@ const SearchInput = React.forwardRef<
             />
           </Link>
         )}
+        <SearchFilterMenu query={value} onChange={handleValueChange} />
         {semanticSearchEnabled ? (
           <SearchModeSelector
             value={searchMode}
@@ -463,9 +466,13 @@ const SearchInput = React.forwardRef<
                 onBlur={handleBlur}
                 className={cn(
                   "h-10 min-w-0",
-                  semanticSearchEnabled ? "pr-20 sm:pr-36" : "pr-10",
+                  semanticSearchEnabled
+                    ? "pr-20 sm:pr-44"
+                    : "pr-10 sm:pr-[4.5rem]",
                   canSaveSearch &&
-                    (semanticSearchEnabled ? "pr-32 sm:pr-48" : "pr-24"),
+                    (semanticSearchEnabled
+                      ? "pr-32 sm:pr-56"
+                      : "pr-24 sm:pr-32"),
                   scope && "max-md:group-[:not(:focus-within)]:pr-0",
                   className,
                 )}

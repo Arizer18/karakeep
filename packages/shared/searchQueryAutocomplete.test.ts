@@ -40,6 +40,9 @@ test.each([
   ["canvas:a", false],
   ["URL:", true],
   ["list:a", false],
+  ["-status:", true],
+  ["type:article", false],
+  ["is:reviewdue", false],
   ["is:fav", false],
   ["note:", false],
   ["", false],
@@ -56,6 +59,7 @@ describe("formatSearchValue", () => {
     ["-draft", '"-draft"'],
     ["#1", '"#1"'],
     ["is:fav", '"is:fav"'],
+    ["type:article", "type:article"],
     ['5"screen', '5"screen'],
     ["日本 語", '"日本 語"'],
   ])("%s", (name, expected) => {

@@ -3,6 +3,7 @@ import { adminAppRouter } from "./admin";
 import { apiKeysAppRouter } from "./apiKeys";
 import { assetsAppRouter } from "./assets";
 import { backupsAppRouter } from "./backups";
+import { bookmarkMetadataAppRouter } from "./bookmarkMetadata";
 import { bookmarksAppRouter } from "./bookmarks";
 import { canvasesAppRouter } from "./canvases";
 import { configAppRouter } from "./config";
@@ -24,6 +25,7 @@ import { webhooksAppRouter } from "./webhooks";
 
 export const appRouter = router({
   bookmarks: bookmarksAppRouter,
+  bookmarkMetadata: bookmarkMetadataAppRouter,
   canvases: canvasesAppRouter,
   apiKeys: apiKeysAppRouter,
   connectedApps: connectedAppsAppRouter,

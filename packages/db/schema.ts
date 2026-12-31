@@ -723,6 +723,52 @@ export const bookmarkAssets = sqliteTable("bookmarkAssets", {
   sourceUrl: text("sourceUrl"),
 });
 
+// What the user knows about a bookmark beyond its content. One optional row per
+// bookmark: no row means all defaults. Enum values are plain text, validated
+// with Zod on write and parsed leniently on read, so the vocabulary can change
+// without a migration.
+export const bookmarkMetadata = sqliteTable(
+  "bookmarkMetadata",
+  {
+    bookmarkId: text("bookmarkId")
+      .notNull()
+      .primaryKey()
+      .references(() => bookmarks.id, { onDelete: "cascade" }),
+    // Copied from the bookmark for the indexes below.
+    userId: text("userId")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    // Never "inbox" (null) or "archived" (`bookmarks.archived`)
+    status: text("status"),
+    resourceType: text("resourceType"),
+    subject: text("subject"),
+    application: text("application"),
+    freshness: text("freshness"),
+    verification: text("verification"),
+    lastReviewedAt: integer("lastReviewedAt", { mode: "timestamp" }),
+    lastVerifiedAt: integer("lastVerifiedAt", { mode: "timestamp" }),
+    reviewDueAt: integer("reviewDueAt", { mode: "timestamp" }),
+    // Written only by saveAiSuggestions, which writes nothing else. JSON kept
+    // as text, as Drizzle's json mode throws on a malformed value.
+    aiSuggestions: text("aiSuggestions"),
+    aiVersion: text("aiVersion"),
+    aiSuggestedAt: integer("aiSuggestedAt", { mode: "timestamp" }),
+    modifiedAt: modifiedAtField(),
+  },
+  (bm) => [
+    index("bookmarkMetadata_userId_status_bookmarkId_idx").on(
+      bm.userId,
+      bm.status,
+      bm.bookmarkId,
+    ),
+    index("bookmarkMetadata_userId_reviewDueAt_bookmarkId_idx").on(
+      bm.userId,
+      bm.reviewDueAt,
+      bm.bookmarkId,
+    ),
+  ],
+);
+
 export const bookmarkTags = sqliteTable(
   "bookmarkTags",
   {
@@ -1544,6 +1590,10 @@ export const bookmarkRelations = relations(bookmarks, ({ many, one }) => ({
   asset: one(bookmarkAssets, {
     fields: [bookmarks.id],
     references: [bookmarkAssets.id],
+  }),
+  metadata: one(bookmarkMetadata, {
+    fields: [bookmarks.id],
+    references: [bookmarkMetadata.bookmarkId],
   }),
   tagsOnBookmarks: many(tagsOnBookmarks),
   bookmarksInLists: many(bookmarksInLists),

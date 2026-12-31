@@ -743,6 +743,13 @@
       "when": 1798549998877,
       "tag": "0105_canvas_workspace",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "6",
+      "when": 1798730916580,
+      "tag": "0106_add_bookmark_metadata",
+      "breakpoints": true
     }
   ]
 }
