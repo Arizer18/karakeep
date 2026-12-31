@@ -78,6 +78,28 @@ describe("reading", () => {
     }
   });
 
+  test<CustomTestContext>("a new bookmark comes with it", async ({
+    apiCallers,
+  }) => {
+    const api = apiCallers[0];
+    const inputs = [
+      { type: BookmarkTypes.LINK, url: "https://github.com/a/b" },
+      { type: BookmarkTypes.LINK, url: "https://example.com", archived: true },
+      { type: BookmarkTypes.TEXT, text: "Hello" },
+    ] as const;
+    const created = [];
+    for (const input of inputs) {
+      const bookmark = await api.bookmarks.createBookmark(input);
+      expect(bookmark.metadata).toEqual(await getMetadata(api, bookmark.id));
+      created.push(bookmark.metadata);
+    }
+    expect(created).toEqual([
+      { ...DEFAULTS, resourceType: "repository", resourceTypeSource: "url" },
+      { ...DEFAULTS, status: "archived" },
+      { ...DEFAULTS, resourceType: "note", resourceTypeSource: "url" },
+    ]);
+  });
+
   test<CustomTestContext>("pages stay whole when only some bookmarks have a row", async ({
     apiCallers,
   }) => {
