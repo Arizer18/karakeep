@@ -16,6 +16,7 @@ import type { UpdateBookmarkProps } from "@/lib/hooks/useBookmarkBulkActions";
 import { useTranslation } from "@/lib/i18n/client";
 import { cn } from "@/lib/utils";
 import {
+  Bot,
   CheckCheck,
   FileDown,
   Hash,
@@ -31,6 +32,7 @@ import {
 import BulkManageListsModal from "./bookmarks/BulkManageListsModal";
 import BulkTagModal from "./bookmarks/BulkTagModal";
 import { BulkDeleteDescription } from "./bookmarks/DeleteBookmarkConfirmationDialog";
+import { ExportPackDialog } from "./bookmarks/ExportPackDialog";
 import { ArchivedActionIcon, FavouritedActionIcon } from "./bookmarks/icons";
 
 function BulkBookmarksToolbar() {
@@ -40,6 +42,7 @@ function BulkBookmarksToolbar() {
     useState(false);
   const [manageListsModal, setManageListsModalOpen] = useState(false);
   const [bulkTagModal, setBulkTagModalOpen] = useState(false);
+  const [exportPackDialog, setExportPackDialogOpen] = useState(false);
 
   const onError = () => {
     toast({
@@ -230,6 +233,13 @@ function BulkBookmarksToolbar() {
       hidden: false,
     },
     {
+      name: t("actions.export_for_agent"),
+      icon: <Bot size={18} className="size-[18px]" />,
+      action: () => setExportPackDialogOpen(true),
+      isPending: false,
+      hidden: false,
+    },
+    {
       name: t("actions.preserve_offline_archive"),
       icon: <FileDown size={18} className="size-[18px]" />,
       action: () => recrawlBookmarks(true),
@@ -323,7 +333,8 @@ function BulkBookmarksToolbar() {
     isDeleteDialogOpen ||
     isRemoveFromListDialogOpen ||
     manageListsModal ||
-    bulkTagModal;
+    bulkTagModal ||
+    exportPackDialog;
 
   return (
     <>
@@ -380,6 +391,14 @@ function BulkBookmarksToolbar() {
           bookmarkIds={selectedBookmarks.map((b) => b.id)}
           open={bulkTagModal}
           setOpen={setBulkTagModalOpen}
+        />
+      )}
+      {exportPackDialog && (
+        <ExportPackDialog
+          bookmarks={selectedBookmarks}
+          list={withinListContext}
+          open={exportPackDialog}
+          setOpen={setExportPackDialogOpen}
         />
       )}
       {typeof document !== "undefined" && !isModalOpen
