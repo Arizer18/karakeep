@@ -24,12 +24,14 @@ import {
   List,
   ListMinus,
   RotateCw,
+  SlidersHorizontal,
   SquareCheck,
   Trash2,
   X,
 } from "lucide-react";
 
 import BulkManageListsModal from "./bookmarks/BulkManageListsModal";
+import { BulkMetadataModal } from "./bookmarks/BulkMetadataModal";
 import BulkTagModal from "./bookmarks/BulkTagModal";
 import { BulkDeleteDescription } from "./bookmarks/DeleteBookmarkConfirmationDialog";
 import { ExportPackDialog } from "./bookmarks/ExportPackDialog";
@@ -42,6 +44,7 @@ function BulkBookmarksToolbar() {
     useState(false);
   const [manageListsModal, setManageListsModalOpen] = useState(false);
   const [bulkTagModal, setBulkTagModalOpen] = useState(false);
+  const [bulkMetadataModal, setBulkMetadataModalOpen] = useState(false);
   const [exportPackDialog, setExportPackDialogOpen] = useState(false);
 
   const onError = () => {
@@ -207,6 +210,14 @@ function BulkBookmarksToolbar() {
       hidden: false,
     },
     {
+      name: t("resource.bulk.action"),
+      icon: <SlidersHorizontal size={18} className="size-[18px]" />,
+      action: () => setBulkMetadataModalOpen(true),
+      isPending: false,
+      // Old servers have no metadata
+      hidden: !visibleBookmarks.some((bookmark) => bookmark.metadata),
+    },
+    {
       name: alreadyFavourited ? t("actions.unfavorite") : t("actions.favorite"),
       icon: (
         <FavouritedActionIcon
@@ -334,6 +345,7 @@ function BulkBookmarksToolbar() {
     isRemoveFromListDialogOpen ||
     manageListsModal ||
     bulkTagModal ||
+    bulkMetadataModal ||
     exportPackDialog;
 
   return (
@@ -391,6 +403,14 @@ function BulkBookmarksToolbar() {
           bookmarkIds={selectedBookmarks.map((b) => b.id)}
           open={bulkTagModal}
           setOpen={setBulkTagModalOpen}
+        />
+      )}
+      {bulkMetadataModal && (
+        <BulkMetadataModal
+          bookmarks={selectedBookmarks}
+          open={bulkMetadataModal}
+          setOpen={setBulkMetadataModalOpen}
+          onDone={() => setIsBulkEditEnabled(false)}
         />
       )}
       {exportPackDialog && (
