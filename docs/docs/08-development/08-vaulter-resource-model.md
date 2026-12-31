@@ -4,14 +4,9 @@ description: "Status, type, freshness, verification and review dates in Vaulter:
 
 # Vaulter: resource model
 
-:::note In development
-
-The value lists and limits on this page exist in
-`packages/shared/types/bookmarkMetadata.ts`. The table, API, screens and search
-terms are **not merged yet**. This page describes the agreed design and has to
-be checked against the code when they land.
-
-:::
+You see and edit this information under **Resource** when you open a bookmark in
+the web app. Changing several bookmarks at once is not merged yet. In the
+mobile app and the REST API you can only archive and unarchive.
 
 ## One record
 
@@ -39,7 +34,8 @@ Inbox and Archived aren't stored as a status:
   bookmark, and choosing any other status unarchives it.
 - **Inbox** is what a bookmark shows when it isn't archived and has no status.
 - Archiving keeps the earlier status, so it comes back when you unarchive the
-  bookmark in any app. Saving the same link again also unarchives it.
+  bookmark with Karakeep's own archive button, in any app. Saving the same link
+  again also unarchives it.
 
 ## Freshness
 
@@ -54,8 +50,8 @@ Freshness says whether the content still holds up.
 
 Your own value always wins. Without one, a link shows Broken if its last crawl
 failed or got a status code outside 200–299, the same rule as `is:broken` in
-search. Everything else shows Uncertain. Setting freshness back to automatic
-removes your value.
+search. Everything else shows Uncertain. Choosing **Automatic** removes your
+value.
 
 ## Verification
 
@@ -86,42 +82,87 @@ age, and reviewing one doesn't verify it.
 
 ## Fields
 
-| Field | Stored or derived | Notes |
+| Label | Stored or derived | Notes |
 | --- | --- | --- |
 | Status | Explore, Try, Active and Reference are stored | Inbox and Archived are derived, see above |
-| Type | Stored if you choose one | Otherwise derived from the URL, or empty |
+| Type | Stored if you choose one | Otherwise recognised automatically, or not set |
 | Subject | Stored | One short main category, up to 60 characters. Tags stay the free labels |
-| Application | Stored | What you could use it for, up to 500 characters |
+| Use for | Stored, as `application` | What you could use it for, up to 500 characters |
 | Freshness | Stored if you choose one | Otherwise derived from the last crawl |
-| Verification | Stored | |
-| Last verified | Stored | Set by Verified and Failed, cleared by Unverified |
-| Last reviewed | Stored | Set when you mark the resource reviewed |
-| Review due | Stored | Marking it reviewed clears a date that has passed |
-| Date added | Already on the bookmark | The API has `createdAt` (last saved) and `firstCreatedAt` (first saved) |
+| Verification | Stored | The date you chose Verified or Failed is stored too. Unverified clears it |
+| Reviewed | Stored, as `lastReviewedAt` | Set by **Mark as reviewed** |
+| Review on | Stored, as `reviewDueAt` | The date you want to look at it again |
+
+The date added is already on the bookmark. The API has `createdAt` (last saved)
+and `firstCreatedAt` (first saved).
+
+A bookmark you have never edited shows Inbox (or Archived), its recognised type
+if any, Uncertain (or Broken) and Unverified. It has no subject, use or dates.
+
+### Types
 
 The types are repository, tool, documentation, tutorial, article, paper, video,
 workflow, idea, inspiration, note and other. This is not Karakeep's own
 bookmark type, which is link, text or asset.
 
-A bookmark you have never edited shows Inbox (or Archived), the type its URL
-suggests if any, Uncertain (or Broken) and Unverified. It has no subject,
-application or dates.
+These are recognised without you choosing:
+
+- **Repository:** projects on GitHub, GitLab, Codeberg and Bitbucket, and
+  package pages on npm, PyPI and crates.io.
+- **Video:** video pages on YouTube, Vimeo, TikTok, Instagram, Twitch,
+  Dailymotion and Loom.
+- **Paper:** papers on arXiv, OpenReview, ACM, IEEE Xplore, bioRxiv, medRxiv
+  and PubMed, and DOI links.
+- **Documentation:** addresses starting with `docs.`, `developer.` or
+  `developers.`, pages under `/docs` or `/documentation`, and a few known sites. Google Docs isn't
+  included.
+- **Note:** text bookmarks.
+
+Nothing else is guessed. The type of such a bookmark is not set until you
+choose one. The rules are in `packages/shared/utils/resourceType.ts`.
+
+### Reviews
+
+A review is due once the **Review on** date has passed. Archived bookmarks keep
+their date but are never due. **Mark as reviewed** clears a date that has passed
+and keeps one in the future. There are no reminders: you find due reviews with
+`is:reviewdue`.
+
+## On cards and in search
+
+Library cards show a status you chose (Explore, Try, Active or Reference), and
+a warning icon if the resource is Outdated or Broken. They show nothing for
+Inbox and Archived.
+
+You can filter by all of this except **Use for**. The terms are in the
+[search query language](/help/search-query-language#status-type-freshness-verification-subject-and-review),
+and the filter button in the search box has menus for them.
+
+## What an edit triggers
+
+Editing these details doesn't change the bookmark's modified date and doesn't
+start webhooks, rules or search indexing. Archiving or unarchiving through the
+status does what Karakeep's own archive button does: it changes the modified
+date, sends the "edited" webhook and updates the search index. Archiving also
+runs the rules for archived bookmarks.
 
 ## AI suggestions
 
-AI is off, and nothing writes suggestions yet. The table keeps them apart from
-your values so they can be added safely:
+AI is off, and nothing creates suggestions yet. The place for them exists and
+is kept apart from your values:
 
-- Suggestions for type, subject and application have their own column. The
-  code that writes them can't touch your values.
-- They are shown as suggestions and aren't searched. Accepting one is the same
-  as entering the value yourself.
+- Suggestions for type, subject and use have their own column. The function
+  that writes it, `saveAiSuggestions`, writes nothing you entered.
+- A suggestion is labelled as one, and only shown where you haven't entered a
+  value. It isn't searched. Accepting it is the same as entering the value
+  yourself.
 - There are no suggestions for status, freshness or verification.
 
 ## Privacy
 
 This information is only for the owner of the bookmark. Collaborators on a
-shared list, public lists and RSS feeds don't get it. The list's own name and
+shared list, public lists and RSS feeds don't get it, and search only covers
+your own bookmarks. The list's own name and
 description are shown there, so don't put private goals in them.
 
 ## Adding a type or a field later
@@ -129,11 +170,13 @@ description are shown there, so don't put private goals in them.
 **A type:**
 
 1. Add it to `zResourceTypeSchema` in
-   `packages/shared/types/bookmarkMetadata.ts`, and add its English label.
-2. If URLs can identify it, add a rule to the shared rule table. The same table
-   has to serve both display and search, or filters disagree with what is shown.
+   `packages/shared/types/bookmarkMetadata.ts`, and its English label under
+   `resource.type` in `translation.json`.
+2. If URLs can identify it, add a rule to `RESOURCE_TYPE_RULES` in
+   `packages/shared/utils/resourceType.ts`. Both the display and the search
+   filter use that table, so they stay in agreement.
 3. No migration is needed. Don't rename or remove a type that is in use. An
-   unknown stored value is read as if it were empty.
+   unknown stored value is read as if you hadn't chosen one.
 
 **A field:**
 
@@ -141,20 +184,40 @@ description are shown there, so don't put private goals in them.
 2. Add an optional column to `bookmarkMetadata` in `packages/db/schema.ts` and
    generate a [migration](./03-database.md). An empty value has to mean the
    default, so existing rows need no update.
-3. Add it to the contract as an optional field, so older clients keep working.
-4. Keep it out of what collaborators and public lists get.
+3. Add it to the schemas in `bookmarkMetadata.ts`, optional in the update
+   request, and read it in `packages/trpc/lib/bookmarkMetadata.ts`. A bad stored
+   value must not stop the bookmark from loading.
+4. Check that collaborators and public lists still don't get it.
+
+## Known limits
+
+- The in-app export and backup leave these fields out, and so does the CLI's
+  `migrate` command.
+- `subject:` matches the whole subject, not a part of it. It ignores case for
+  the letters A to Z only, so "Édition" and "édition" are different.
+- Text that used to be searched as words can now be a filter: `subject:`
+  followed by anything, and `status:`, `type:`, `freshness:` or `verification:`
+  followed by one of their values.
+- In an older version of the mobile app, a smart list with `status:archived`
+  can look empty where one with `is:archived` works. This comes from reading the
+  code and wasn't tried.
 
 ## Upgrade, backup and rollback
 
-The table is added by migration 0106. It creates a table and doesn't change
-existing ones.
+The table is added by migration `0106_add_bookmark_metadata`. It creates one
+empty table with two indexes and doesn't change existing ones.
+
+On December 31, 2026 the migration and the removal of the table (see
+[Roll back](#roll-back)) were rehearsed on a copy of the live database. All
+checks passed, and every existing table kept its rows and values. The live
+database itself has not been migrated yet.
 
 ### Back up first
 
 A full backup is the database **and** the assets. The backups under
-**Settings > Backups** are not enough. They export links and notes with their title,
-tags, lists, note and archive flag. Uploaded files, summaries, favourites and
-highlights are missing.
+**Settings > Backups** are not enough. They export links and notes with their
+title, tags, lists, note and archive flag. Uploaded files, summaries, favourites
+and highlights are missing.
 
 **The in-app export and backup do not include the fields on this page.** Status,
 type, subject, application, freshness, verification and review dates are lost
@@ -188,6 +251,24 @@ before and after.
 - **Restore the backup.** Stop everything, delete `db.db-wal` and `db.db-shm`
   if they exist, then put back `db.db` and the assets. Everything saved since
   the backup is lost.
+- **Remove only the new table.** You lose the fields on this page and keep
+  everything else. Do this only while 0106 is the newest migration. Back up,
+  stop everything and start the older version afterwards, because the newer one
+  adds the table again:
+
+  ```sh
+  sqlite3 "$DATA_DIR/db.db" <<'SQL'
+  BEGIN;
+  DROP TABLE bookmarkMetadata;
+  DELETE FROM __drizzle_migrations WHERE created_at = 1798730916580;
+  COMMIT;
+  SQL
+  ```
+
+  The number is the `when` value of 0106 in
+  `packages/db/drizzle/meta/_journal.json`.
+
+Only the last way was part of the rehearsal.
 
 ### Migration dates when merging upstream
 
