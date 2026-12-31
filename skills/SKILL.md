@@ -76,8 +76,16 @@ Spaces between conditions mean `and`. Use `and`, `or`, and parentheses for expli
 | `age:<range>` | Creation age using `d`, `w`, `m`, or `y` | `age:<1w`, `age:>6m` |
 | `feed:<name>` | Source RSS feed | `feed:Hackernews` |
 | `source:<value>` | Capture source | `source:cli`, `-source:rss` |
+| `status:<value>` | Status | `status:try`, `-status:inbox` |
+| `type:<value>` | Resource type | `type:article` |
+| `freshness:<value>` | Freshness | `freshness:outdated` |
+| `verification:<value>` | Verification result | `verification:verified` |
+| `subject:<name>` | Subject | `subject:"web design"` |
+| `is:reviewdue` | Review date has passed | `is:reviewdue` |
 
 Valid capture sources are `api`, `web`, `cli`, `mobile`, `extension`, `singlefile`, `rss`, and `import`.
+
+Statuses are `inbox`, `explore`, `try`, `active`, `reference`, and `archived`. Resource types are `repository`, `tool`, `documentation`, `tutorial`, `article`, `paper`, `video`, `workflow`, `idea`, `inspiration`, `note`, and `other`. Freshness is `current`, `uncertain`, `outdated`, or `broken`. Verification is `unverified`, `verified`, or `failed`.
 
 Examples:
 

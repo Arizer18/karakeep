@@ -1495,7 +1495,27 @@
     "unavailable_browse": "You can still browse your tags and lists.",
     "keyword_placeholder": "Search titles, text, URLs, and tags…",
     "hybrid_placeholder": "Search by words or meaning…",
-    "semantic_placeholder": "Describe what you remember…"
+    "semantic_placeholder": "Describe what you remember…",
+    "status": "Status",
+    "status_is": "Status is",
+    "status_is_not": "Status is not",
+    "resource_type": "Type",
+    "resource_type_is": "Resource type is",
+    "resource_type_is_not": "Resource type is not",
+    "freshness": "Freshness",
+    "freshness_is": "Freshness is",
+    "freshness_is_not": "Freshness is not",
+    "verification": "Verification",
+    "verification_is": "Verification is",
+    "verification_is_not": "Verification is not",
+    "subject": "Subject",
+    "subject_is": "Subject is",
+    "subject_is_not": "Subject is not",
+    "review_due": "Review due",
+    "is_review_due": "Is due for review",
+    "is_not_review_due": "Is not due for review",
+    "filter_menu": "Filter bookmarks",
+    "filter_menu_grouped": "This search uses \"or\", \"and\" or brackets, so it can only be changed in the search box."
   },
   "preview": {
     "view_original": "View original",
@@ -2263,6 +2283,41 @@
         "scroll": "Scroll",
         "space": "Space"
       }
+    }
+  },
+  "resource": {
+    "status": {
+      "inbox": "Inbox",
+      "explore": "Explore",
+      "try": "Try",
+      "active": "Active",
+      "reference": "Reference",
+      "archived": "Archived"
+    },
+    "type": {
+      "repository": "Repository",
+      "tool": "Tool",
+      "documentation": "Documentation",
+      "tutorial": "Tutorial",
+      "article": "Article",
+      "paper": "Paper",
+      "video": "Video",
+      "workflow": "Workflow",
+      "idea": "Idea",
+      "inspiration": "Inspiration",
+      "note": "Note",
+      "other": "Other"
+    },
+    "freshness": {
+      "current": "Current",
+      "uncertain": "Uncertain",
+      "outdated": "Outdated",
+      "broken": "Broken"
+    },
+    "verification": {
+      "unverified": "Unverified",
+      "verified": "Verified",
+      "failed": "Failed"
     }
   }
 }

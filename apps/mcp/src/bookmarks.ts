@@ -13,6 +13,10 @@ is:inlist finds those in lists, and is:link, is:text, and is:media filter by boo
 url:<value> searches for URL substrings, #<tag> searches for bookmarks with a specific tag,
 list:<name> searches for bookmarks in a specific list given its name (without the icon),
 after:<date> finds bookmarks created on or after a date (YYYY-MM-DD), and before:<date> finds bookmarks created on or before a date (YYYY-MM-DD).
+status:<value> filters by status (inbox, explore, try, active, reference, archived),
+type:<value> by resource type (repository, tool, documentation, tutorial, article, paper, video, workflow, idea, inspiration, note, other),
+freshness:<value> by freshness (current, uncertain, outdated, broken), verification:<value> by verification (unverified, verified, failed),
+subject:<name> by subject, and is:reviewdue finds bookmarks whose review date has passed.
 If you need to pass names with spaces, you can quote them with double quotes. If you want to negate a qualifier, prefix it with a minus sign.
 ## Examples:
 
