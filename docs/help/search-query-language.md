@@ -44,6 +44,23 @@ Here's a comprehensive table of all supported qualifiers:
 | `feed:<name>`                    | Bookmarks imported from a particular rss feed                                                                                                                                                             | `feed:Hackernews`                            |
 | `source:<value>`                 | Match bookmarks from a specific source. Valid values: `api`, `web`, `cli`, `mobile`, `extension`, `singlefile`, `rss`, `import`                                                                          | `source:rss` `-source:web`                   |
 | `age:<time-range>`               | Match bookmarks based on how long ago they were created. Use `<` or `>` to indicate the maximum / minimum age of the bookmarks. Supported units: `d` (days), `w` (weeks), `m` (months), `y` (years). | `age:<1d` `age:>2w` `age:<6m` `age:>3y` |
+| `status:<value>`                 | Match bookmarks by status. Valid values: `inbox`, `explore`, `try`, `active`, `reference`, `archived`. A bookmark without a status is in the inbox, and `status:archived` is the same as `is:archived` | `status:try` `-status:inbox` |
+| `type:<value>`                   | Match bookmarks by resource type, whether you chose it or it follows from the link. Valid values: `repository`, `tool`, `documentation`, `tutorial`, `article`, `paper`, `video`, `workflow`, `idea`, `inspiration`, `note`, `other`. For links, text and media, use `is:link`, `is:text` and `is:media` | `type:article` |
+| `freshness:<value>`              | Match bookmarks by freshness. Valid values: `current`, `uncertain`, `outdated`, `broken`. If you haven't set it, it's `broken` when the last crawl failed and `uncertain` otherwise | `freshness:outdated` |
+| `verification:<value>`           | Match bookmarks by whether you verified them. Valid values: `unverified`, `verified`, `failed` | `verification:verified` |
+| `subject:<name>`                 | Match bookmarks with this subject. The whole subject has to match, ignoring case | `subject:design` |
+|                                  | Supports quoted strings for subjects with spaces | `subject:"web design"` |
+| `is:reviewdue`                   | Bookmarks whose review date has passed, except archived ones | `is:reviewdue` |
+
+### Status, type, freshness, verification, subject and review
+
+- They match what you see on your own bookmarks. Search only covers your own bookmarks, so in a shared list these filters never reveal another person's status or other details.
+- Negating one, such as `-type:article`, also matches bookmarks that have no value.
+- A value that isn't in the list, such as `status:done`, is searched as plain text.
+- After another qualifier they're part of the name: `#type:article` is the tag "type:article".
+- Older versions of the mobile app don't know these qualifiers and show them as plain text. The server still applies them, so searches and smart lists return the right bookmarks.
+
+You don't have to type them: the filter button in the search box and the smart list form have menus for them.
 
 ### Examples
 
@@ -62,6 +79,12 @@ has:notes -has:highlights
 
 # Find favourites that aren't on the "mood board" canvas yet
 is:fav -canvas:"mood board"
+
+# Find tutorials and articles you want to try
+status:try (type:tutorial or type:article)
+
+# Find outdated bookmarks that are due for review
+freshness:outdated is:reviewdue
 
 # Find bookmarks with "React" in the title
 title:React

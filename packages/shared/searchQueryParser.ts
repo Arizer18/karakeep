@@ -16,6 +16,12 @@ import {
 } from "typescript-parsec";
 import { z } from "zod";
 
+import {
+  zFreshnessSchema,
+  zResourceStatusSchema,
+  zResourceTypeSchema,
+  zVerificationSchema,
+} from "./types/bookmarkMetadata";
 import { BookmarkTypes, zBookmarkSourceSchema } from "./types/bookmarks";
 import { Matcher } from "./types/search";
 import { parseRelativeDate } from "./utils/relativeDateUtils";
@@ -60,6 +66,13 @@ const lexerRules: [RegExp, TokenType][] = [
   [/^[^ )(]+/, TokenType.Ident],
 ] as const;
 
+// Not qualifiers when they're the value of another one: `#type:article` was a
+// tag name before these existed, and saved smart lists may use it.
+const lexerRulesWithMetadata: [RegExp, TokenType][] = [
+  [/^(status|type|freshness|verification|subject):/, TokenType.Qualifier],
+  ...lexerRules,
+];
+
 class LexerToken implements Token<TokenType> {
   private constructor(
     private readonly input: string,
@@ -89,7 +102,12 @@ class LexerToken implements Token<TokenType> {
       return undefined;
     }
 
-    for (const [regex, tokenType] of lexerRules) {
+    // This token comes right before the next one.
+    const isValueNext =
+      this.kind === TokenType.Qualifier || this.kind === TokenType.Hash;
+    const rules = isValueNext ? lexerRules : lexerRulesWithMetadata;
+
+    for (const [regex, tokenType] of rules) {
       const matchRes = regex.exec(this.input);
       if (!matchRes) {
         continue;
@@ -184,6 +202,11 @@ MATCHER.setPattern(
             return {
               text: "",
               matcher: { type: "brokenLinks", brokenLinks: !minus },
+            };
+          case "reviewdue":
+            return {
+              text: "",
+              matcher: { type: "reviewDue", reviewDue: !minus },
             };
           default:
             // If the token is not known, emit it as pure text
@@ -286,6 +309,79 @@ MATCHER.setPattern(
               },
             };
           }
+          case "status:": {
+            const parsed = zResourceStatusSchema.safeParse(ident);
+            if (!parsed.success) {
+              return {
+                text: (minus?.text ?? "") + qualifier.text + ident,
+                matcher: undefined,
+              };
+            }
+            return {
+              text: "",
+              matcher: {
+                type: "resourceStatus",
+                status: parsed.data,
+                inverse: !!minus,
+              },
+            };
+          }
+          case "type:": {
+            const parsed = zResourceTypeSchema.safeParse(ident);
+            if (!parsed.success) {
+              return {
+                text: (minus?.text ?? "") + qualifier.text + ident,
+                matcher: undefined,
+              };
+            }
+            return {
+              text: "",
+              matcher: {
+                type: "resourceType",
+                resourceType: parsed.data,
+                inverse: !!minus,
+              },
+            };
+          }
+          case "freshness:": {
+            const parsed = zFreshnessSchema.safeParse(ident);
+            if (!parsed.success) {
+              return {
+                text: (minus?.text ?? "") + qualifier.text + ident,
+                matcher: undefined,
+              };
+            }
+            return {
+              text: "",
+              matcher: {
+                type: "freshness",
+                freshness: parsed.data,
+                inverse: !!minus,
+              },
+            };
+          }
+          case "verification:": {
+            const parsed = zVerificationSchema.safeParse(ident);
+            if (!parsed.success) {
+              return {
+                text: (minus?.text ?? "") + qualifier.text + ident,
+                matcher: undefined,
+              };
+            }
+            return {
+              text: "",
+              matcher: {
+                type: "verification",
+                verification: parsed.data,
+                inverse: !!minus,
+              },
+            };
+          }
+          case "subject:":
+            return {
+              text: "",
+              matcher: { type: "subject", subject: ident, inverse: !!minus },
+            };
           case "after:":
             try {
               return {
@@ -503,6 +599,8 @@ export function requiresArchived(matcher: Matcher | undefined): boolean {
   switch (matcher?.type) {
     case "archived":
       return matcher.archived;
+    case "resourceStatus":
+      return matcher.status === "archived" && !matcher.inverse;
     case "and":
       return matcher.matchers.some(requiresArchived);
     case "or":

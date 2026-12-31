@@ -25,6 +25,12 @@ export const SEARCH_QUALIFIERS = [
   "feed:",
   "age:",
   "source:",
+  "status:",
+  "type:",
+  "freshness:",
+  "verification:",
+  "subject:",
+  "is:reviewdue",
 ] as const;
 
 export type SearchQualifier = (typeof SEARCH_QUALIFIERS)[number];

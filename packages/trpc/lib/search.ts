@@ -23,6 +23,7 @@ import {
   bookmarkAssets,
   bookmarkLinks,
   bookmarkLists,
+  bookmarkMetadata,
   bookmarks,
   bookmarksInLists,
   bookmarkTags,
@@ -42,6 +43,14 @@ import { Matcher } from "@karakeep/shared/types/search";
 import { toAbsoluteDate } from "@karakeep/shared/utils/relativeDateUtils";
 
 import { AuthedContext } from "..";
+import {
+  effectiveFreshnessSql,
+  effectiveResourceTypeSql,
+  effectiveStatusSql,
+  effectiveVerificationSql,
+  reviewDueCondition,
+  statusCondition,
+} from "./bookmarkMetadata";
 
 const MAX_VISITED_LISTS = 30;
 
@@ -491,6 +500,49 @@ export async function getBookmarksConditionFromMatcher(
       return matcher.inverse
         ? or(ne(bookmarks.source, matcher.source), isNull(bookmarks.source))!
         : eq(bookmarks.source, matcher.source);
+    }
+    // The metadata terms match what the bookmark shows, so bookmarks without a
+    // metadata row take part with their default values.
+    case "resourceStatus": {
+      if (matcher.status === "archived") {
+        return eq(bookmarks.archived, !matcher.inverse);
+      }
+      return matcher.inverse
+        ? ne(effectiveStatusSql, matcher.status)
+        : statusCondition(userId, matcher.status, options);
+    }
+    case "resourceType": {
+      // The type can be NULL, which a negated term has to match.
+      return matcher.inverse
+        ? sql`${effectiveResourceTypeSql} IS NOT ${matcher.resourceType}`
+        : eq(effectiveResourceTypeSql, matcher.resourceType);
+    }
+    case "freshness": {
+      const comp = matcher.inverse ? ne : eq;
+      return comp(effectiveFreshnessSql, matcher.freshness);
+    }
+    case "verification": {
+      const comp = matcher.inverse ? ne : eq;
+      return comp(effectiveVerificationSql, matcher.verification);
+    }
+    case "subject": {
+      const comp = matcher.inverse ? notExists : exists;
+      return comp(
+        db
+          .select()
+          .from(bookmarkMetadata)
+          .where(
+            and(
+              eq(bookmarkMetadata.bookmarkId, bookmarks.id),
+              // Case-insensitive like tagName
+              sql`lower(${bookmarkMetadata.subject}) = lower(${matcher.subject})`,
+            ),
+          ),
+      );
+    }
+    case "reviewDue": {
+      const isDue = reviewDueCondition(userId);
+      return matcher.reviewDue ? isDue : not(isDue);
     }
     case "and": {
       const conditions = await Promise.all(

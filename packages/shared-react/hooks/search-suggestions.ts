@@ -7,6 +7,12 @@ import {
   getActiveSearchToken,
   SEARCH_QUALIFIERS,
 } from "@karakeep/shared/searchQueryAutocomplete";
+import {
+  zFreshnessSchema,
+  zResourceStatusSchema,
+  zResourceTypeSchema,
+  zVerificationSchema,
+} from "@karakeep/shared/types/bookmarkMetadata";
 import { zBookmarkSourceSchema } from "@karakeep/shared/types/bookmarks";
 
 import { useTRPC } from "../trpc";
@@ -22,7 +28,19 @@ const NAME_FILTERS = [
   { type: "canvas", prefix: "canvas:" },
   { type: "feed", prefix: "feed:" },
   { type: "source", prefix: "source:" },
+  { type: "status", prefix: "status:" },
+  { type: "resourceType", prefix: "type:" },
+  { type: "freshness", prefix: "freshness:" },
+  { type: "verification", prefix: "verification:" },
+  { type: "subject", prefix: "subject:" },
 ] as const;
+
+const METADATA_VALUES = {
+  status: zResourceStatusSchema.options,
+  resourceType: zResourceTypeSchema.options,
+  freshness: zFreshnessSchema.options,
+  verification: zVerificationSchema.options,
+};
 
 export type SearchSuggestion = {
   id: string;
@@ -70,11 +88,21 @@ export function useSearchSuggestions(query: string): SearchSuggestion[] {
       enabled: filter?.type === "feed",
     }),
   );
+  const { data: subjects } = useQuery(
+    api.bookmarkMetadata.subjects.queryOptions(undefined, {
+      enabled: filter?.type === "subject",
+      // Older servers don't have this: don't retry it.
+      retry: false,
+    }),
+  );
 
   return useMemo(() => {
     const sign = negated ? "-" : "";
 
-    const suggestNames = (items: { id: string; name: string }[]) => {
+    const suggestNames = (
+      items: { id: string; name: string }[],
+      limit = MAX_SUGGESTIONS,
+    ) => {
       const valid: SearchSuggestion[] = [];
       for (const { id, name } of items) {
         const value = formatSearchValue(name);
@@ -90,7 +118,7 @@ export function useSearchSuggestions(query: string): SearchSuggestion[] {
           appendSpace: true,
         });
         // Checking a name isn't free, so don't go through all of them.
-        if (valid.length === MAX_SUGGESTIONS) {
+        if (valid.length === limit) {
           break;
         }
       }
@@ -140,6 +168,35 @@ export function useSearchSuggestions(query: string): SearchSuggestion[] {
             .map((source) => ({ id: source, name: source })),
         );
         break;
+      case "subject": {
+        // Like canvas:, subject: ignores case.
+        const seenNames = new Set<string>();
+        suggestions = suggestNames(
+          (subjects?.subjects ?? [])
+            .map((subject) => ({ id: subject, name: subject }))
+            .filter(matchesTyped)
+            .filter(({ name }) => {
+              const isNew = !seenNames.has(name.toLowerCase());
+              seenNames.add(name.toLowerCase());
+              return isNew;
+            }),
+        );
+        break;
+      }
+      case "status":
+      case "resourceType":
+      case "freshness":
+      case "verification": {
+        // Short fixed lists, so show all the values there are to pick from.
+        const values: readonly string[] = METADATA_VALUES[filter.type];
+        suggestions = suggestNames(
+          values
+            .filter((value) => value.startsWith(typedName.toLowerCase()))
+            .map((value) => ({ id: value, name: value })),
+          values.length,
+        );
+        break;
+      }
     }
     if (suggestions.length > 0 || word.length === 0) {
       return suggestions;
@@ -157,5 +214,15 @@ export function useSearchSuggestions(query: string): SearchSuggestion[] {
         insertText: `${sign}${qualifier}`,
         appendSpace: !qualifier.endsWith(":"),
       }));
-  }, [word, negated, filter, typedName, tags, lists, canvases, feeds]);
+  }, [
+    word,
+    negated,
+    filter,
+    typedName,
+    tags,
+    lists,
+    canvases,
+    feeds,
+    subjects,
+  ]);
 }
