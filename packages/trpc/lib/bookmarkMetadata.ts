@@ -219,7 +219,10 @@ export function statusCondition(
   return sql`(${col(bookmarks.archived)} = 0 AND ${col(bookmarks.id)} IN (SELECT ${col(bookmarkMetadata.bookmarkId)} FROM ${bookmarkMetadata} WHERE ${col(bookmarkMetadata.userId)} = ${userId} AND ${col(bookmarkMetadata.status)} = ${status satisfies ZStoredResourceStatus}))`;
 }
 
-/** Bookmarks whose review date has passed, archived ones included. */
+/**
+ * Bookmarks whose review date has passed. Archived ones keep their date but
+ * don't ask for a review.
+ */
 export function reviewDueCondition(userId: string, now = new Date()): SQL {
-  return sql`${col(bookmarks.id)} IN (SELECT ${col(bookmarkMetadata.bookmarkId)} FROM ${bookmarkMetadata} WHERE ${col(bookmarkMetadata.userId)} = ${userId} AND ${col(bookmarkMetadata.reviewDueAt)} <= ${sql.param(now, bookmarkMetadata.reviewDueAt)})`;
+  return sql`(${col(bookmarks.archived)} = 0 AND ${col(bookmarks.id)} IN (SELECT ${col(bookmarkMetadata.bookmarkId)} FROM ${bookmarkMetadata} WHERE ${col(bookmarkMetadata.userId)} = ${userId} AND ${col(bookmarkMetadata.reviewDueAt)} <= ${sql.param(now, bookmarkMetadata.reviewDueAt)}))`;
 }
