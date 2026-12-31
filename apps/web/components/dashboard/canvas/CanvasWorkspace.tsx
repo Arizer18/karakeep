@@ -1276,7 +1276,9 @@ export default function CanvasWorkspace() {
           className={cn(
             "relative min-w-0 flex-1 touch-none select-none overflow-hidden rounded-xl border bg-muted/40",
             "motion-safe:transition-[box-shadow] motion-safe:duration-150",
-            interactions.spaceHeld && "cursor-grab",
+            "[&[data-gesture]_iframe]:pointer-events-none",
+            interactions.spaceHeld &&
+              "cursor-grab [&_iframe]:pointer-events-none",
             dndOver &&
               "ring-2 ring-primary ring-offset-2 ring-offset-background",
           )}

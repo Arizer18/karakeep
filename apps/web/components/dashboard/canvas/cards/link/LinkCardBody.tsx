@@ -15,6 +15,8 @@ import { useFloatingPosition } from "../useFloatingPosition";
 import LinkCardDisplayToggles from "./LinkCardDisplayToggles";
 import PlatformIcon from "./PlatformIcon";
 import { detectPlatform, displayUrl, isVideoUrl } from "./platform";
+import { getPlayback } from "./playback";
+import VideoPlayer from "./VideoPlayer";
 
 export interface LinkCardBodyProps extends CardBodyProps<LinkCardData> {
   /** Undefined while loading. */
@@ -32,6 +34,7 @@ export interface LinkCardModel {
   sourceLabel: string | null;
   platform: ReturnType<typeof detectPlatform>;
   isVideo: boolean;
+  playback: ReturnType<typeof getPlayback>;
   text: string | null;
 }
 
@@ -49,6 +52,7 @@ export function linkCardModel(bookmark: ZBookmark): LinkCardModel {
     sourceLabel: link?.publisher?.trim() || preview.subtitle,
     platform,
     isVideo: !!link?.videoAssetId || isVideoUrl(preview.sourceUrl),
+    playback: getPlayback(bookmark),
     text: preview.text,
   };
 }
@@ -61,6 +65,7 @@ function isHidden(
 }
 
 export default function LinkCardBody({
+  item,
   style,
   editing,
   readOnly,
@@ -76,6 +81,7 @@ export default function LinkCardBody({
     [bookmark],
   );
   const [failedImage, setFailedImage] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
   const showToggles = editing && !readOnly;
   const pos = useFloatingPosition(showToggles ? rootRef : undefined, barRef);
 
@@ -101,6 +107,18 @@ export default function LinkCardBody({
           </>
         )}
       </div>
+    );
+  }
+
+  if (playing && model.playback) {
+    return (
+      <VideoPlayer
+        playback={model.playback}
+        title={model.title}
+        width={item.width}
+        height={item.height}
+        onClose={() => setPlaying(false)}
+      />
     );
   }
 
@@ -141,7 +159,18 @@ export default function LinkCardBody({
               <PlatformIcon platform={model.platform} className="size-8" />
             </div>
           )}
-          {model.isVideo && (
+          {model.playback && (
+            <button
+              type="button"
+              onClick={() => setPlaying(true)}
+              aria-label={t("canvases.cards.play_video")}
+              title={t("canvases.cards.play_video")}
+              className="absolute left-1/2 top-1/2 flex size-12 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur hover:bg-black/80"
+            >
+              <Play className="ml-0.5 size-5 fill-current" />
+            </button>
+          )}
+          {model.isVideo && !model.playback && (
             <div
               className="absolute bottom-2 left-2 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur"
               aria-label={t("canvases.cards.video")}

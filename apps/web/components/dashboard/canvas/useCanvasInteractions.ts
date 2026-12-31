@@ -966,7 +966,13 @@ export function useCanvasInteractions(
       onPointerUp,
       onPointerCancel,
       onContextMenu,
+      // Embedded players would swallow the pointer when a gesture crosses
+      // them, so the surface turns them off meanwhile (see data-gesture).
+      onGotPointerCapture: () => {
+        if (surfaceRef.current) surfaceRef.current.dataset.gesture = "";
+      },
       onLostPointerCapture: (e: React.PointerEvent) => {
+        delete surfaceRef.current?.dataset.gesture;
         if (gesture.current && gesture.current.type !== "pinch") {
           onPointerCancel(e);
         }

@@ -2074,6 +2074,8 @@
       "redo": "Redo",
       "done": "Done",
       "video": "Video",
+      "play_video": "Play video",
+      "stop_video": "Stop video",
       "reference_unavailable": "This reference is no longer available",
       "show_on_card": "Show on card",
       "show": {
